@@ -127,3 +127,9 @@ After one successful experimental D552 replay (which caused several TCL volume i
 **Suggested safe field check:** Use the Logitech Harmony or TCL remote confirmed to be in IR mode. Learn a brief button press; if **EXPORT READY** appears, export one .irplus file; import into IR Remote Studio without operating USB transmission. Check formatting before attempting any actual equipment control. Keep the original signed app installed.
 
 **Limitations:** Recovered GitHub `android/app` sources are at v0.2.1-alpha, *not* the existing, signed v0.5.4 with advanced Harmony/SofaBaton support. Do not install a build of `:app` over v0.5.4. Full in-app Ocrustar learning requires restoring/consolidating newer source first. This bridge provides a practical interoperability path without risking a regression.
+
+## v0.4 hardware validation — December 11, 2026
+
+On the **original Ocrustar 045C:0132 upgraded to firmware ET219i2609R9**, the user tested Ocrustar IR Lab v0.4 on a OnePlus 15 with a verified IR-emitting remote. The capture log showed 390/390 bytes of complete FE payload, 364 valid timing durations (182 pairs), and an **EXPORT READY** state. The user then exported a .irplus file, imported it into their installed and separately signed **IR Remote Studio v0.5.4-alpha**, and successfully transmitted the imported command to the target device.
+
+**Validated end-to-end:** Ocrustar capture → strict timing decoder → assumed-38-kHz Pronto .irplus export → IR Remote Studio import → remote command works. Hardware tests do not yet establish universal carrier accuracy, single-press repeat behavior, or reliability across different protocols. The direct experimental Ocrustar USB playback path in the IR Lab remains disabled. The user's existing IR Remote Studio v0.5.4 is a **capture/editor workshop**, while IrPlus is their principal remote-control application; restored v0.5.4 source is not present in the GitHub branch.
