@@ -1,6 +1,7 @@
 package com.mixtervee.ocrustarlab;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
 import android.content.ClipData;
@@ -18,13 +19,17 @@ import android.hardware.usb.UsbManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.SystemClock;
+import android.net.Uri;
 import android.view.View;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -45,6 +50,7 @@ public final class MainActivity extends Activity {
     private static final byte[] LEARN_START = {(byte) 0xFE, (byte) 0xFE, (byte) 0xFE, (byte) 0xFE};
     private static final byte[] LEARN_STOP = {(byte) 0xFD, (byte) 0xFD, (byte) 0xFD, (byte) 0xFD};
 
+    private static final int EXPORT_FILE_REQUEST = 3404;
     private static final long CAPTURE_MS = 15_000L;
     private static final int READ_TIMEOUT_MS = 400;
     private static final int MAX_LOG_CHARS = 160_000;
@@ -56,8 +62,9 @@ public final class MainActivity extends Activity {
     private Button withHandshakeButton;
     private Button withoutHandshakeButton;
     private Button stopButton;
-    private Button replayButton;
-    private volatile int[] lastTimings;
+    private Button exportButton;
+    private volatile OcrustarProntoExport.Result lastCapture;
+    private String pendingExportXml;
 
     private final StringBuilder report = new StringBuilder(8192);
     private final AtomicBoolean busy = new AtomicBoolean(false);
@@ -112,7 +119,7 @@ public final class MainActivity extends Activity {
         }
         makeUi();
         resetReport();
-        log("Ocrustar IR Lab — replay suspended pending hardware investigation");
+        log("Ocrustar IR Lab — capture and .irplus export only; IR replay disabled.");
         log("Expected hardware 045C:0132, bulk OUT 0x02 / IN 0x82.");
         log("Press Scan first. Start Learning is an explicit USB command test.");
         scan();
@@ -139,7 +146,7 @@ public final class MainActivity extends Activity {
         root.addView(title);
 
         TextView sub = new TextView(this);
-        sub.setText("Isolated learn and test replay; no firmware or saved remote changes.");
+        sub.setText("Learn from an IR-emitting remote (not Bluetooth). Export a single button as .irplus for IR Remote Studio. No firmware writes or IR playback.");
         sub.setTextSize(13);
         root.addView(sub);
 
@@ -152,10 +159,9 @@ public final class MainActivity extends Activity {
         withoutHandshakeButton = button("Alternative: Learn IR — no handshake", root);
         withoutHandshakeButton.setOnClickListener(view -> startTest(false));
 
-        replayButton = button("3  Replay SUSPENDED — receiver investigation", root);
-        replayButton.setEnabled(false);
-        replayButton.setOnClickListener(view ->
-                log("Replay permanently disabled until safety review."));
+        exportButton = button("3  Export one learned button as .irplus", root);
+        exportButton.setEnabled(false);
+        exportButton.setOnClickListener(view -> promptExport());
 
         stopButton = button("STOP learning", root);
         stopButton.setEnabled(false);
@@ -294,14 +300,14 @@ public final class MainActivity extends Activity {
         withHandshakeButton.setEnabled(true);
         withoutHandshakeButton.setEnabled(true);
         stopButton.setEnabled(false);
-        replayButton.setEnabled(false); // Deliberately disabled after receiver failures.
+        exportButton.setEnabled(lastCapture != null);
     }
 
     private void runTest(UsbDevice device, boolean handshake) {
         if (!busy.compareAndSet(false, true)) return;
         stopRequested.set(false);
-        lastTimings = null;
-        replayButton.setEnabled(false);
+        lastCapture = null;
+        exportButton.setEnabled(false);
         withHandshakeButton.setEnabled(false);
         withoutHandshakeButton.setEnabled(false);
         stopButton.setEnabled(true);
@@ -449,12 +455,20 @@ public final class MainActivity extends Activity {
                         log(OcrustarCaptureAssembler.timingSummary(raw));
                         try {
                             int[] valid = OcrustarD552Encoder.decodeStrict(raw);
-                            lastTimings = valid;
-                            log("REPLAY READY: " + valid.length
-                                + " strictly validated mark/space durations.");
+                            OcrustarProntoExport.Result ready =
+                                    OcrustarProntoExport.prepare(valid);
+                            lastCapture = ready;
+                            log("EXPORT READY: " + ready.pairs + " mark/space pairs"
+                                    + (ready.removedRepeat
+                                    ? " (discarded later repeated frames from "
+                                        + ready.originalPairs + " original pairs)"
+                                    : " (no repeated frames safely identified)") + ".");
+                            log("Pronto carrier ASSUMED 38 kHz, not measured. "
+                                    + "Test the export in IR Remote Studio; "
+                                    + "USB playback remains disabled.");
                         } catch (IllegalArgumentException reject) {
-                            log("REPLAY DISABLED: " + reject.getMessage()
-                                + " Learn again with a short, clean button press.");
+                            log("EXPORT UNAVAILABLE: " + reject.getMessage()
+                                + " Try a clean, short press of an IR-emitting remote.");
                         }
                         log("Captured USB data successfully; stopping learning early.");
                         break;
@@ -499,6 +513,93 @@ public final class MainActivity extends Activity {
         }
     }
 
+
+    /**
+     * Export via Android's document picker, without USB transmissions or
+     * access to IR Remote Studio's private data.
+     */
+    private void promptExport() {
+        OcrustarProntoExport.Result ready = lastCapture;
+        if (ready == null || busy.get()) {
+            log("Capture a valid IR button first.");
+            return;
+        }
+        LinearLayout inputs = new LinearLayout(this);
+        inputs.setPadding(dp(18), dp(8), dp(18), 0);
+        inputs.setOrientation(LinearLayout.VERTICAL);
+        EditText manufacturer = new EditText(this);
+        manufacturer.setSingleLine(true);
+        manufacturer.setHint("Manufacturer");
+        manufacturer.setText("TCL");
+        inputs.addView(manufacturer);
+        EditText model = new EditText(this);
+        model.setSingleLine(true);
+        model.setHint("Model");
+        model.setText("TV");
+        inputs.addView(model);
+        EditText buttonLabel = new EditText(this);
+        buttonLabel.setSingleLine(true);
+        buttonLabel.setHint("Button name");
+        buttonLabel.setText("Volume Up");
+        inputs.addView(buttonLabel);
+        new AlertDialog.Builder(this)
+                .setTitle("Export to IR Remote Studio")
+                .setMessage("Exports ONE button to a new .irplus file. "
+                        + "Carrier is assumed 38 kHz; repeated frames are trimmed "
+                        + "only when a long inter-frame gap is detected. "
+                        + "Use only with equipment you control.")
+                .setView(inputs)
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Choose file", (dialog, which) -> {
+                    try {
+                        pendingExportXml = OcrustarProntoExport.toIrplus(
+                                ready,
+                                manufacturer.getText().toString(),
+                                model.getText().toString(),
+                                buttonLabel.getText().toString());
+                        String stem = (model.getText().toString() + "_"
+                                + buttonLabel.getText().toString())
+                                .replaceAll("[^A-Za-z0-9_-]+", "_");
+                        if (stem.length() > 60) stem = stem.substring(0, 60);
+                        if (stem.isEmpty()) stem = "Ocrustar_button";
+                        Intent picker = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                        picker.setType("application/xml");
+                        picker.addCategory(Intent.CATEGORY_OPENABLE);
+                        picker.putExtra(Intent.EXTRA_TITLE, stem + ".irplus");
+                        startActivityForResult(picker, EXPORT_FILE_REQUEST);
+                    } catch (IllegalArgumentException error) {
+                        pendingExportXml = null;
+                        log("Cannot export: " + error.getMessage());
+                    }
+                }).show();
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != EXPORT_FILE_REQUEST) return;
+        String xml = pendingExportXml;
+        pendingExportXml = null;
+        if (resultCode != RESULT_OK || data == null || data.getData() == null) {
+            log("Export cancelled; no file written.");
+            return;
+        }
+        if (xml == null) {
+            log("Export session was lost; capture remains available to export again.");
+            return;
+        }
+        Uri selected = data.getData();
+        try (OutputStream stream = getContentResolver().openOutputStream(selected, "w")) {
+            if (stream == null) throw new IllegalStateException("Document provider did not open output");
+            stream.write(xml.getBytes(StandardCharsets.UTF_8));
+            stream.flush();
+            log("Saved one-button .irplus file. Import it in IR Remote Studio.");
+            Toast.makeText(this, "IRPLUS exported", Toast.LENGTH_LONG).show();
+        } catch (Exception error) {
+            log("Export failed: " + error.getClass().getSimpleName()
+                    + ": " + error.getMessage());
+        }
+    }
 
     @Override
     protected void onDestroy() {
