@@ -1,0 +1,37 @@
+name: IR Studio Ocrustar direct capture preview
+
+on:
+  push:
+    branches: [ocrustar-direct-preview]
+    paths:
+      - 'android/app/**'
+      - 'android/settings.gradle'
+      - '.github/workflows/ocrustar-direct-preview.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-editor-preview:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v4
+      - name: Install Android SDK platform
+        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+      - name: Unit test and build separate Ocrustar editor preview
+        run: gradle -p android --no-daemon :app:testDebugUnitTest :app:assembleDebug
+      - name: Upload preview APK (does not replace v0.5.4)
+        uses: actions/upload-artifact@v4
+        with:
+          name: IR-Studio-Ocrustar-Direct-Preview
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 30
