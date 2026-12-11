@@ -17,11 +17,11 @@ android {
     compileSdk 35
 
     defaultConfig {
-        applicationId 'com.mixtervee.irstudio'
+        applicationId 'com.mixtervee.irstudio.v055preview'
         minSdk 26
         targetSdk 34
-        versionCode 37
-        versionName '0.5.4-alpha'
+        versionCode 38
+        versionName '0.5.5-ocrustar-preview'
     }
 
     // This dedicated test signing key must never be committed to Git.
