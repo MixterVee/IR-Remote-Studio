@@ -111,3 +111,19 @@ This replay functionality is **experimental, not yet tested on real hardware**. 
 After one successful experimental D552 replay (which caused several TCL volume increments), the dongle stopped returning IR learning payloads. USB enumeration, FC identity (`70 01`) and FA acknowledgement (`22 01`) continued to work. Learning timed out repeatedly in **both** IR Lab and the official Ocrustar Android app, even after unplug/replug, a full phone shutdown and power cycle, and retrying at the official app's 1 cm distance. There is no evidence yet proving whether the failure is firmware state, receiver circuit damage, or an unrelated coincident hardware problem.
 
 **Do not run further replay attempts** on this hardware. The lab's replay interface and USB replay implementation have been disabled/removed on this recovery branch as of commit 1d1542528466d92cdaeef4444270ef296bbebbbe. Previously distributed v0.3 APKs still contain experimental replay code and must not be used for further transmission. A USB power cycle is documented as a fix for handshake failures, but does not establish a recovery for this situation. Avoid speculative firmware resets or undocumented USB commands. Seek manufacturer diagnosis/replacement guidance.
+
+## v0.4 — Isolated IR Remote Studio .irplus bridge (December 11, 2026)
+
+**Context:** Both Ocrustar 5th-gen dongles, now firmware R9, successfully learned IR commands through the official app. The apparent failures with the TCL remote were due at least in part to the tested remote not visibly transmitting infrared while paired over Bluetooth; a separate TCL remote already operating in IR mode was learned successfully. A phone-camera check against the known IR-emitting Logitech Harmony is a useful control. Do not assume every hybrid remote button emits IR.
+
+**New feature (source / CI build):**
+- Complete, strictly validated FE captures are convertible **offline** to raw Pronto 0000 timing codes, with explicit **assumed 38 kHz** carrier (the Ocrustar learning data does not measure the actual carrier).
+- If a long space of >=20 ms occurs after >=16 mark/space pairs *and* enough additional data remains, the exporter selects the first frame only, avoiding replaying later held-key repetitions in many common protocols. This is an unverified heuristic, not a universal IR decoder; inspect exports on the target equipment.
+- User taps **Export one learned button as .irplus**, enters manufacturer, model and button label, then saves a new single-button .irplus XML file with Android's system document picker. They can **import that file into their already installed IR Remote Studio v0.5.4**. This does not overwrite that app or its private storage, and does **not** merge buttons automatically into an existing remote.
+- Experimental D552 USB transmission remains **disabled**. The lab will not send any IR playback frames or flash/configuration commands. Learning still sends only the previously hardware-tested FC/FA/FE/FD handshake/capture commands.
+- Unit tests cover first-frame truncation, raw Pronto header/count, XML escaping, and malformed signals.
+- The APK uses separate application ID `com.mixtervee.ocrustarlab` and is **not** a v0.5.4 replacement.
+
+**Suggested safe field check:** Use the Logitech Harmony or TCL remote confirmed to be in IR mode. Learn a brief button press; if **EXPORT READY** appears, export one .irplus file; import into IR Remote Studio without operating USB transmission. Check formatting before attempting any actual equipment control. Keep the original signed app installed.
+
+**Limitations:** Recovered GitHub `android/app` sources are at v0.2.1-alpha, *not* the existing, signed v0.5.4 with advanced Harmony/SofaBaton support. Do not install a build of `:app` over v0.5.4. Full in-app Ocrustar learning requires restoring/consolidating newer source first. This bridge provides a practical interoperability path without risking a regression.
