@@ -16,16 +16,16 @@
     <uses-feature android:name="android.hardware.usb.host" android:required="false"/>
     <application
         android:allowBackup="true"
-        android:label="@string/app_name"
+        android:label="IR Studio v0.5.5 Preview"
         android:icon="@drawable/ir_remote_studio"
         android:roundIcon="@drawable/ir_remote_studio"
         android:theme="@style/IRStudioTheme"
         android:supportsRtl="true">
         <receiver
-            android:name=".UsbAccessReceiver"
+            android:name="com.mixtervee.irstudio.UsbAccessReceiver"
             android:exported="false"/>
         <activity
-            android:name=".MainActivity"
+            android:name="com.mixtervee.irstudio.MainActivity"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
