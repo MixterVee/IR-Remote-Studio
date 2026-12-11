@@ -119,7 +119,7 @@ public final class MainActivity extends Activity {
         }
         makeUi();
         resetReport();
-        log("Ocrustar IR Lab — capture and .irplus export only; IR replay disabled.");
+        log("Ocrustar IR Lab v0.4 — capture and .irplus export only; IR replay disabled.");
         log("Expected hardware 045C:0132, bulk OUT 0x02 / IN 0x82.");
         log("Press Scan first. Start Learning is an explicit USB command test.");
         scan();
@@ -140,7 +140,7 @@ public final class MainActivity extends Activity {
         setContentView(root);
 
         TextView title = new TextView(this);
-        title.setText("Ocrustar IR Lab");
+        title.setText("Ocrustar IR Lab v0.4");
         title.setTextSize(23);
         title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         root.addView(title);
