@@ -1193,19 +1193,14 @@ public class MainActivity extends Activity {
         }
         new AlertDialog.Builder(this)
                 .setTitle("Learn with Ocrustar USB")
-                .setMessage("IR Remote Studio will identify your USB dongle "
-                        + "and request IR learning for up to 15 seconds.\n\n"
-                        + (dongle.getProductId() == 0x0132
-                                ? "For your 045C:0132 model, press the "
-                                + "physical source remote button as soon "
-                                + "as LISTENING appears. Do NOT wait for "
-                                + "a separate READY acknowledgement."
-                                : "Press one physical source remote button "
-                                + "when the learning indicator appears.")
-                        + "\n\nThe receiver stops afterwards, including "
-                        + "on failure. The dongle does not report carrier "
-                        + "frequency, so captures assume 38 kHz. "
-                        + "This driver remains experimental.")
+                .setMessage("Use an IR-emitting source remote: Bluetooth-paired "
+                        + "TCL and other smart remotes may not send IR at all. "
+                        + "Check the source using your phone camera and a known "
+                        + "IR remote such as Logitech Harmony.\n\n"
+                        + "After LISTENING appears, press and release one button. "
+                        + "Learning lasts up to 15 seconds. The receiver is stopped "
+                        + "even on failure. Capture assumes a 38 kHz carrier. "
+                        + "No firmware or configuration commands will be sent.")
                 .setNegativeButton("Cancel", null)
                 .setPositiveButton("Start learning", (d, w) ->
                         beginOcrustarCapture(usb, dongle, remote, button))
@@ -1224,43 +1219,47 @@ public class MainActivity extends Activity {
         learnButton.setText("Connecting to Ocrustar...");
         setStatus("Verifying Ocrustar USB identity and opening its IR receiver.");
         new Thread(() -> {
-            String pronto = null, problem = null;
+            String pronto = null, problem = null, captureReport = null;
             try {
-                pronto = OcrustarUsbLearner.learn(usb, dongle,
-                        new OcrustarUsbLearner.Progress() {
-                    @Override public void ready(String model) {
-                        runOnUiThread(() -> {
-                            if (isFinishing() || isDestroyed()) return;
-                            if (dongle.getProductId() == 0x0132) {
-                                learnButton.setText("LISTENING — Press remote NOW");
-                                setStatus("Ocrustar 045C:0132: IR learning "
-                                        + "requested. Press and release a physical "
-                                        + "IR remote button aimed at the dongle NOW. "
-                                        + "No FF ACK is required on this variant.");
-                            } else {
-                                learnButton.setText("LISTENING — Press source remote");
+                if (dongle.getVendorId() == OcrustarIrCapture.VID
+                        && dongle.getProductId() == OcrustarIrCapture.PID) {
+                    // Hardware-tested v0.4 path: FC/FA/FE/FD only; no IR replay.
+                    OcrustarIrCapture.Result captured = OcrustarIrCapture.capture(
+                            usb, dongle, () -> runOnUiThread(() -> {
+                                if (isFinishing() || isDestroyed()) return;
+                                learnButton.setText("LISTENING — Press IR button NOW");
+                                setStatus("Ocrustar D552 is listening. Use a source remote "
+                                        + "confirmed to emit infrared (not Bluetooth). "
+                                        + "Press and release one button now.");
+                            }));
+                    captureReport = captured.report;
+                    pronto = captured.pronto;
+                    if (!captured.successful()) problem = captureReport;
+                } else {
+                    // Preserve the legacy backend for other Ocrustar variants.
+                    pronto = OcrustarUsbLearner.learn(usb, dongle,
+                            new OcrustarUsbLearner.Progress() {
+                        @Override public void ready(String model) {
+                            runOnUiThread(() -> {
+                                if (isFinishing() || isDestroyed()) return;
+                                learnButton.setText("LISTENING — Press IR button");
                                 setStatus("Ocrustar " + model
-                                        + ": IR learning request sent. Aim the "
-                                        + "physical remote at the dongle.");
-                            }
-                        });
-                    }
-
-                    @Override public void acknowledged(String model) {
-                        runOnUiThread(() -> {
-                            if (isFinishing() || isDestroyed()) return;
-                            learnButton.setText("READY — Press source remote NOW");
-                            setStatus("Ocrustar " + model
-                                    + " confirmed IR-learning mode. "
-                                    + "Press and release the physical remote button now.");
-                        });
-                    }
-                });
+                                        + ": listening for an infrared command.");
+                            });
+                        }
+                        @Override public void acknowledged(String model) {
+                            runOnUiThread(() -> {
+                                if (isFinishing() || isDestroyed()) return;
+                                learnButton.setText("READY — Press source IR button");
+                            });
+                        }
+                    });
+                }
             } catch (Exception error) {
                 problem = error.getMessage();
                 if (problem == null) problem = error.getClass().getSimpleName();
             }
-            final String result = pronto, failure = problem;
+            final String result = pronto, failure = problem, details = captureReport;
             runOnUiThread(() -> {
                 ocrustarLearning = false;
                 if (isFinishing() || isDestroyed()) return;
@@ -1270,7 +1269,9 @@ public class MainActivity extends Activity {
                     if (remote != null && button != null)
                         saveExistingCapture(remote, button, result);
                     else showCapturePreview(result,
-                            "Ocrustar USB IR learned; assumed 38 kHz carrier.");
+                            details == null
+                                    ? "Ocrustar USB IR learned; assumed 38 kHz carrier."
+                                    : details);
                 } else {
                     setStatus("Ocrustar learning failed: " + failure);
                     new AlertDialog.Builder(this)
@@ -1561,7 +1562,7 @@ public class MainActivity extends Activity {
 
         TextView note = text("Name this NEW button and save it to your "
                 + "library. Existing buttons auto-save immediately after capture. "
-                + "No Harmony programming is changed.", 11, MUTED, false);
+                + "No USB learner programming is changed.", 11, MUTED, false);
         note.setPadding(0, dp(12), 0, dp(3));
         content.addView(note);
 
@@ -1572,7 +1573,7 @@ public class MainActivity extends Activity {
                 .setView(scroll)
                 .setNegativeButton("Discard", null)
                 .setNeutralButton("Copy full report",
-                        (d, w) -> copyText("Harmony learning report", report))
+                        (d, w) -> copyText("IR learning report", report))
                 .setPositiveButton("Save button", null)
                 .create();
         dialog.setOnShowListener(v ->
