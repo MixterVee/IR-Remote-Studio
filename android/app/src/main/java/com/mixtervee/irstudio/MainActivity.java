@@ -1,6 +1,10 @@
 package com.mixtervee.irstudio;
 
 import android.app.Activity;
+import android.app.PendingIntent;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.IntentFilter;
 import android.app.AlertDialog;
 import android.content.Intent;
 import android.graphics.Color;
@@ -11,6 +15,7 @@ import android.hardware.usb.UsbDevice;
 import android.hardware.usb.UsbManager;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Build;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -44,6 +49,8 @@ import java.util.concurrent.atomic.AtomicReference;
 /** Learn, organize, replay and export raw Pronto IR commands on Android. */
 public class MainActivity extends Activity {
     private static final int IMPORT_DEVICE = 1001;
+    private static final String OCRUSTAR_PERMISSION_ACTION =
+            "com.mixtervee.irstudio.ocrustarpreview.USB_PERMISSION";
     private static final int EXPORT_DEVICE = 1002;
     private static final int DARK = Color.rgb(9, 18, 34);
     private static final int SURFACE = Color.rgb(24, 40, 64);
@@ -62,11 +69,33 @@ public class MainActivity extends Activity {
     private Button exportButton;
     private Button learnButton;
     private int selectedDevice = 0;
+    private UsbManager attachedUsbManager;
+    private volatile boolean ocrustarCaptureBusy = false;
+    private final BroadcastReceiver ocrustarPermissionReceiver = new BroadcastReceiver() {
+        @Override public void onReceive(Context context, Intent intent) {
+            if (!OCRUSTAR_PERMISSION_ACTION.equals(intent.getAction())) return;
+            boolean granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false);
+            UsbDevice device = OcrustarIrCapture.find(attachedUsbManager);
+            if (!granted || device == null || !attachedUsbManager.hasPermission(device)) {
+                toast("Ocrustar USB access denied or device removed.");
+                return;
+            }
+            confirmOcrustarCapture(device);
+        }
+    };
+
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         irManager = (ConsumerIrManager) getSystemService(CONSUMER_IR_SERVICE);
+        attachedUsbManager = (UsbManager) getSystemService(USB_SERVICE);
+        IntentFilter permissionFilter = new IntentFilter(OCRUSTAR_PERMISSION_ACTION);
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(ocrustarPermissionReceiver, permissionFilter, Context.RECEIVER_NOT_EXPORTED);
+        } else {
+            registerReceiver(ocrustarPermissionReceiver, permissionFilter);
+        }
         readSavedRemotes();
         makeUi();
         refreshDevices();
@@ -114,8 +143,8 @@ public class MainActivity extends Activity {
         titles.setPadding(dp(10), 0, 0, 0);
         titles.setOrientation(LinearLayout.VERTICAL);
         titles.addView(text("IR Remote Studio", 22, WHITE, true));
-        titles.addView(text("LEARN  ·  ORGANIZE  ·  REPLAY", 11, MUTED, true));
-        titles.addView(text("v0.2.1-alpha  •  Harmony 300 learning", 11, MUTED, false));
+        titles.addView(text("CAPTURE  ·  EDIT  ·  EXPORT TO IRPLUS", 11, MUTED, true));
+        titles.addView(text("v0.3 Ocrustar integration PREVIEW • not v0.5.4", 11, MUTED, false));
         header.addView(titles, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         root.addView(header);
 
@@ -392,8 +421,101 @@ public class MainActivity extends Activity {
         dialog.show();
     }
 
-    /** The phone hosts the learning workflow. Harmony never receives a configuration write. */
+    /** Select a tested connected USB IR learner. Do not write device configuration. */
     private void startLearning() {
+        UsbManager manager = attachedUsbManager;
+        UsbDevice ocrustar = OcrustarIrCapture.find(manager);
+        UsbDevice harmony = findHarmony(manager);
+        if (ocrustar != null && harmony != null) {
+            new AlertDialog.Builder(this)
+                    .setTitle("Choose IR learning hardware")
+                    .setItems(new String[] {"Ocrustar USB-C (D552)", "Logitech Harmony 300/350"},
+                            (dialog, which) -> {
+                                if (which == 0) startOcrustarLearning(ocrustar);
+                                else startHarmonyLearning();
+                            }).show();
+        } else if (ocrustar != null) {
+            startOcrustarLearning(ocrustar);
+        } else {
+            startHarmonyLearning();
+        }
+    }
+
+    private UsbDevice findHarmony(UsbManager usb) {
+        if (usb == null) return null;
+        for (UsbDevice device : usb.getDeviceList().values()) {
+            if (HarmonyUsbIds.isHarmony300Or350(device.getVendorId(),
+                    device.getProductId())) return device;
+        }
+        return null;
+    }
+
+    private void startOcrustarLearning(UsbDevice device) {
+        if (ocrustarCaptureBusy) {
+            toast("IR learning is already in progress.");
+            return;
+        }
+        if (!OcrustarIrCapture.matches(device)) {
+            toast("Unsupported Ocrustar USB ID.");
+            return;
+        }
+        if (!attachedUsbManager.hasPermission(device)) {
+            Intent request = new Intent(OCRUSTAR_PERMISSION_ACTION).setPackage(getPackageName());
+            int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) flags |= PendingIntent.FLAG_MUTABLE;
+            PendingIntent callback = PendingIntent.getBroadcast(this, 0, request, flags);
+            attachedUsbManager.requestPermission(device, callback);
+            toast("Please allow access to the Ocrustar dongle.");
+            return;
+        }
+        confirmOcrustarCapture(device);
+    }
+
+    private void confirmOcrustarCapture(UsbDevice device) {
+        if (ocrustarCaptureBusy) return;
+        new AlertDialog.Builder(this)
+                .setTitle("Learn with Ocrustar USB-C")
+                .setMessage("Use a remote confirmed to TRANSMIT IR, not Bluetooth. "
+                        + "You can compare it with a Logitech remote using your phone camera.\\n\\n"
+                        + "Point the source remote at the Ocrustar receiver and press one button "
+                        + "when READY appears. Maximum 15 seconds.\\n\\n"
+                        + "No device firmware, configuration, or USB IR playback commands will be sent.")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Start capture", (dialog, which) -> beginOcrustarCapture(device))
+                .show();
+    }
+
+    private void beginOcrustarCapture(UsbDevice device) {
+        if (ocrustarCaptureBusy) return;
+        ocrustarCaptureBusy = true;
+        learnButton.setEnabled(false);
+        learnButton.setText("Connecting Ocrustar...");
+        new Thread(() -> {
+            OcrustarIrCapture.Result captured = OcrustarIrCapture.capture(
+                    attachedUsbManager, device,
+                    () -> runOnUiThread(() -> {
+                        if (isFinishing() || isDestroyed()) return;
+                        learnButton.setText("READY • Press an IR button");
+                        toast("Ocrustar READY! Press and release one IR button.");
+                    }));
+            runOnUiThread(() -> {
+                ocrustarCaptureBusy = false;
+                if (isFinishing() || isDestroyed()) return;
+                learnButton.setEnabled(true);
+                learnButton.setText("◉  Learn IR Button");
+                if (captured.successful()) {
+                    showCapturePreview(captured.pronto,
+                            captured.report + "\\nSource: Ocrustar; carrier assumed 38 kHz."
+                            + "\\nSingle press trim applied: " + captured.removedRepeats);
+                } else {
+                    showFailedLearning(captured.report);
+                }
+            });
+        }, "OcrustarDirectCapture").start();
+    }
+
+    /** Legacy Harmony learning is retained in this source branch. */
+    private void startHarmonyLearning() {
         UsbManager usb = (UsbManager) getSystemService(USB_SERVICE);
         UsbDevice harmony = null;
         if (usb != null) {
@@ -407,8 +529,9 @@ public class MainActivity extends Activity {
         }
         if (harmony == null || !usb.hasPermission(harmony)) {
             new AlertDialog.Builder(this)
-                    .setTitle("Connect your Harmony 300")
-                    .setMessage("Connect the Harmony to your phone with USB and grant "
+                    .setTitle("Connect a USB IR learner")
+                    .setMessage("Connect an Ocrustar 045C:0132 or the Harmony to your phone with USB. "
+                            + "For Harmony, grant "
                             + "permission in Harmony USB Connection & Diagnostics. "
                             + "Your existing Harmony buttons won't be changed.")
                     .setNegativeButton("Cancel", null)
@@ -461,7 +584,7 @@ public class MainActivity extends Activity {
                         + "CLOSE checks succeed. See the diagnostic below:\n\n" + report)
                 .setNegativeButton("Close", null)
                 .setNeutralButton("Copy diagnostic",
-                        (d, w) -> copyText("Harmony learning diagnostic", report))
+                        (d, w) -> copyText("IR learning diagnostic", report))
                 .show();
     }
 
@@ -545,7 +668,7 @@ public class MainActivity extends Activity {
         content.addView(saveAndLearnAnother, nextParams);
 
         TextView note = text("Save the current command before starting a new capture. "
-                + "Harmony programming unchanged.", 11, MUTED, false);
+                + "No USB learner firmware or device settings changed.", 11, MUTED, false);
         note.setPadding(0, dp(12), 0, dp(3));
         content.addView(note);
 
@@ -556,7 +679,7 @@ public class MainActivity extends Activity {
                 .setView(scroll)
                 .setNegativeButton("Discard", null)
                 .setNeutralButton("Copy full report",
-                        (d, w) -> copyText("Harmony learning report", report))
+                        (d, w) -> copyText("IR learning report", report))
                 .setPositiveButton("Save button", null)
                 .create();
         saveAndLearnAnother.setOnClickListener(v -> {
@@ -814,6 +937,13 @@ public class MainActivity extends Activity {
             clipboard.setPrimaryClip(android.content.ClipData.newPlainText(label, value));
             toast("Copied to clipboard");
         }
+    }
+
+    @Override
+    protected void onDestroy() {
+        try { unregisterReceiver(ocrustarPermissionReceiver); }
+        catch (IllegalArgumentException ignored) {}
+        super.onDestroy();
     }
 
     private void toast(String message) {
