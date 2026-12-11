@@ -1,0 +1,37 @@
+name: IR Remote Studio v0.5.5 Ocrustar Preview
+
+on:
+  push:
+    branches: [ocrustar-v055-direct-integration]
+    paths:
+      - 'android/app/**'
+      - 'android/settings.gradle'
+      - '.github/workflows/ocrustar-v055-preview.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-ocrustar-integration:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v4
+      - name: Install Android SDK platform
+        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+      - name: Run full Android unit tests and build standalone preview
+        run: gradle -p android --no-daemon :app:testDebugUnitTest :app:assembleDebug
+      - name: Publish test APK (separate app ID; safe for v0.5.4)
+        uses: actions/upload-artifact@v4
+        with:
+          name: IR-Remote-Studio-v0.5.5-Ocrustar-Preview
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 30
