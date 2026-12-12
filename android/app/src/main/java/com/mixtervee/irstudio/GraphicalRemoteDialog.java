@@ -239,6 +239,36 @@ public final class GraphicalRemoteDialog extends Dialog {
         @JavascriptInterface public String packPage(String pkg, String query, int offset) { return iconPacks.page(pkg, query, offset); }
         @JavascriptInterface public String packImage(String reference) { return iconPacks.image(reference); }
         @JavascriptInterface public String data() { return data; }
+        @JavascriptInterface public void inspectCommand(int id, int generation) {
+            host.runOnUiThread(() -> {
+                if (closed || generation != revision || id < 0 || id >= items.size() || items.get(id).space || web == null) return;
+                try {
+                    JSONObject result = new JSONObject();
+                    IrplusCodec.Item item = items.get(id);
+                    result.put("id", id); result.put("revision", generation);
+                    result.put("value", item.prontoHex);
+                    JSONArray matches = new JSONArray();
+                    result.put("matches", matches);
+                    try {
+                        IrplusCodec.Signal signal = IrplusCodec.decodePronto(item.prontoHex);
+                        result.put("carrierHz", signal.carrierHz);
+                        result.put("pulses", signal.microseconds.length);
+                        for (int i=0;i<items.size();i++) {
+                            IrplusCodec.Item candidate=items.get(i);
+                            if (i==id || candidate.space || candidate.prontoHex.isEmpty()) continue;
+                            try {
+                                IrplusCodec.Signal other=IrplusCodec.decodePronto(candidate.prontoHex);
+                                if (signal.carrierHz==other.carrierHz && java.util.Arrays.equals(signal.microseconds, other.microseconds)) {
+                                    JSONObject match=new JSONObject();
+                                    match.put("id",i);match.put("label",candidate.label);matches.put(match);
+                                }
+                            } catch (IllegalArgumentException ignored) {}
+                        }
+                    } catch (IllegalArgumentException e) { result.put("error",item.prontoHex.isEmpty()?"No saved signal to compare.":"Invalid saved signal: "+e.getMessage()); }
+                    web.evaluateJavascript("window.studioInspection(JSON.parse("+JSONObject.quote(result.toString())+"))",null);
+                } catch (Exception ignored) {}
+            });
+        }
         @JavascriptInterface public void press(int id, boolean haptic, int generation) {
             host.runOnUiThread(() -> { if (!closed && generation == revision) send(id, haptic); });
         }
