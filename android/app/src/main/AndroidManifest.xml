@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.TRANSMIT_IR"/>
+    <uses-permission android:name="android.permission.INTERNET"/>
     <!-- Android 12+ runtime BLE scanning/connection; Android 8-11 needs
          location permission for BLE scanning only (we do not use GPS). -->
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30"/>
@@ -44,7 +45,7 @@
     </queries>
     <application
         android:allowBackup="true"
-        android:label="IR Studio v0.7.4 Preview"
+        android:label="IR Studio v0.7.5 Preview"
         android:icon="@drawable/ir_remote_studio"
         android:roundIcon="@drawable/ir_remote_studio"
         android:theme="@style/IRStudioTheme"

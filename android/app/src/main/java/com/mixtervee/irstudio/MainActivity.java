@@ -455,7 +455,8 @@ public class MainActivity extends Activity {
                 "U1 waveform backups / restore",
                 "Full library backup / restore",
                 "Harmony USB diagnostics",
-                "About / Version"
+                "About / Version",
+                "Remote Library (online database)"
         };
         new AlertDialog.Builder(this)
                 .setTitle("Tools & Settings")
@@ -476,6 +477,7 @@ public class MainActivity extends Activity {
                         case 6: showLibraryBackupMenu(); break;
                         case 7: UsbHarmonyInspector.show(this); break;
                         case 8: showAbout(); break;
+                        case 9: RemoteDatabase.show(this, this::importDatabaseRemote, this::transmitPreview); break;
                         default: break;
                     }
                 })
@@ -2039,6 +2041,19 @@ public class MainActivity extends Activity {
                                 + error.getMessage());
                     }
                 }).show();
+    }
+
+    private void importDatabaseRemote(IrplusCodec.Remote remote) {
+        BatchRemoteImport batch=new BatchRemoteImport(new ArrayList<>(remotes));
+        batch.add(java.util.Collections.singletonList(remote));
+        if(batch.added.isEmpty()){toast(batch.duplicates>0?"Remote already in library.":"Library limit reached.");return;}
+        int before=remotes.size(),previous=selectedDevice;
+        remotes.addAll(batch.added);
+        try {
+            if(libraryJson().getBytes(StandardCharsets.UTF_8).length>2_000_000)throw new IllegalArgumentException("Combined library exceeds 2 MB");
+            saveRemotes();selectedDevice=before;refreshDevices();setStatus("Database remote imported. Available offline.");
+            openGraphicalRemote(false);
+        }catch(Exception e){remotes.subList(before,remotes.size()).clear();selectedDevice=previous;refreshDevices();toast("Import failed: "+e.getMessage());}
     }
 
     private void openImport() {
