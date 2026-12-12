@@ -149,6 +149,13 @@ public final class GraphicalRemoteDialog extends Dialog {
         // Only the bundled, offline HTML is loaded. The bridge accepts indexes, not arbitrary IR.
         web.addJavascriptInterface(new Bridge(), "Studio");
         setContentView(web, new ViewGroup.LayoutParams(-1, -1));
+        if (android.os.Build.VERSION.SDK_INT >= 28) {
+            web.setOnApplyWindowInsetsListener((view, insets) -> {
+                publishHeaderInsets(insets);
+                return insets;
+            });
+            web.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob) -> publishHeaderInsets(web == null ? null : web.getRootWindowInsets()));
+        }
         if (getWindow() != null) getWindow().setLayout(-1, -1);
         try (java.io.InputStream stream = host.getAssets().open("graphical_remote.html");
              java.io.ByteArrayOutputStream output = new java.io.ByteArrayOutputStream()) {
@@ -162,11 +169,43 @@ public final class GraphicalRemoteDialog extends Dialog {
         }
     }
 
+    /** Extend the remote surface behind a display cutout; give the HTML safe geometry in CSS pixels. */
+    private void publishHeaderInsets(android.view.WindowInsets insets) {
+        if (closed || web == null) return;
+        int top=0, left=0, right=0, cutLeft=0, cutRight=0, cutBottom=0;
+        if (dedicated && insets != null && android.os.Build.VERSION.SDK_INT >= 28) {
+            android.view.DisplayCutout cutout=insets.getDisplayCutout();
+            if (cutout != null) {
+                float density=host.getResources().getDisplayMetrics().density;
+                top=(int)Math.ceil(cutout.getSafeInsetTop()/density);
+                left=(int)Math.ceil(cutout.getSafeInsetLeft()/density);
+                right=(int)Math.ceil(cutout.getSafeInsetRight()/density);
+                if (android.os.Build.VERSION.SDK_INT >= 29) {
+                    android.graphics.Rect r=cutout.getBoundingRectTop();
+                    if (!r.isEmpty()) {
+                        int[] location=new int[2];web.getLocationOnScreen(location);
+                        cutLeft=(int)Math.floor((r.left-location[0])/density);
+                        cutRight=(int)Math.ceil((r.right-location[0])/density);
+                        cutBottom=Math.max(0,(int)Math.ceil((r.bottom-location[1])/density));
+                    }
+                }
+            }
+        }
+        web.evaluateJavascript("if(window.studioHeaderInsets)window.studioHeaderInsets("
+                +top+","+left+","+right+","+cutLeft+","+cutRight+","+cutBottom+")",null);
+    }
+
     @SuppressWarnings("deprecation")
     private void applyDedicated(boolean enabled) {
         dedicated = enabled;
         android.view.Window window = getWindow();
         if (window == null || closed) return;
+        if (android.os.Build.VERSION.SDK_INT >= 28) {
+            android.view.WindowManager.LayoutParams params=window.getAttributes();
+            int mode=enabled?android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                    :android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT;
+            if(params.layoutInDisplayCutoutMode!=mode){params.layoutInDisplayCutoutMode=mode;window.setAttributes(params);}
+        }
         if (android.os.Build.VERSION.SDK_INT >= 30) {
             window.setDecorFitsSystemWindows(!enabled);
             android.view.WindowInsetsController controller = window.getInsetsController();
@@ -190,6 +229,10 @@ public final class GraphicalRemoteDialog extends Dialog {
         }
         if (enabled) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        if(web!=null && android.os.Build.VERSION.SDK_INT>=28) {
+            web.requestApplyInsets();
+            web.post(() -> {if(web!=null)publishHeaderInsets(web.getRootWindowInsets());});
+        }
     }
 
     @Override public void onWindowFocusChanged(boolean focus) {
