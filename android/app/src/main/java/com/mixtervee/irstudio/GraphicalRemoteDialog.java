@@ -31,7 +31,7 @@ public final class GraphicalRemoteDialog extends Dialog {
     private final String styleKey;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private WebView web;
-    private boolean closed, busy;
+    private boolean closed, busy, dedicated;
 
     public GraphicalRemoteDialog(Activity host, IrplusCodec.Remote remote) {
         super(host, android.R.style.Theme_Material_NoActionBar);
@@ -52,6 +52,7 @@ public final class GraphicalRemoteDialog extends Dialog {
             styleKey = "style_" + android.util.Base64.encodeToString(digest,
                     android.util.Base64.NO_WRAP | android.util.Base64.URL_SAFE);
             obj.put("style", preferences.getString(styleKey, ""));
+            obj.put("dedicated", preferences.getBoolean("dedicated", false));
             obj.put("light", preferences.getBoolean("light", false));
             obj.put("emitter", emitter != null && emitter.hasIrEmitter());
             JSONArray list = new JSONArray();
@@ -105,6 +106,47 @@ public final class GraphicalRemoteDialog extends Dialog {
         }
     }
 
+    @SuppressWarnings("deprecation")
+    private void applyDedicated(boolean enabled) {
+        dedicated = enabled;
+        android.view.Window window = getWindow();
+        if (window == null || closed) return;
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            window.setDecorFitsSystemWindows(!enabled);
+            android.view.WindowInsetsController controller = window.getInsetsController();
+            if (controller != null) {
+                if (enabled) {
+                    controller.setSystemBarsBehavior(android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                    controller.hide(android.view.WindowInsets.Type.systemBars());
+                } else {
+                    controller.show(android.view.WindowInsets.Type.systemBars());
+                }
+            }
+        } else {
+            window.getDecorView().setSystemUiVisibility(enabled
+                    ? android.view.View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                    | android.view.View.SYSTEM_UI_FLAG_FULLSCREEN
+                    | android.view.View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                    | android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                    | android.view.View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                    | android.view.View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                    : 0);
+        }
+        if (enabled) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    }
+
+    @Override public void onWindowFocusChanged(boolean focus) {
+        super.onWindowFocusChanged(focus);
+        if (focus && dedicated && !closed) applyDedicated(true);
+    }
+
+    @Override public void onBackPressed() {
+        if (dedicated && web != null && !closed) {
+            web.evaluateJavascript("window.studioExitFullscreen()", null);
+        } else super.onBackPressed();
+    }
+
     private void status(String message) {
         if (!closed && web != null)
             web.evaluateJavascript("window.studioStatus(" + JSONObject.quote(message) + ")", null);
@@ -148,10 +190,18 @@ public final class GraphicalRemoteDialog extends Dialog {
         @JavascriptInterface public void theme(boolean light) {
             preferences.edit().putBoolean("light", light).apply();
         }
+        @JavascriptInterface public void fullscreen(boolean enabled) {
+            host.runOnUiThread(() -> {
+                if (closed) return;
+                preferences.edit().putBoolean("dedicated", enabled).apply();
+                applyDedicated(enabled);
+            });
+        }
         @JavascriptInterface public void close() { host.runOnUiThread(() -> dismiss()); }
     }
 
     @Override protected void onStop() {
+        applyDedicated(false);
         closed = true;
         worker.shutdownNow();
         if (web != null) {
