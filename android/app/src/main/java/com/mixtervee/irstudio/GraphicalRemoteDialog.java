@@ -80,11 +80,16 @@ public final class GraphicalRemoteDialog extends Dialog {
             }
             obj.put("items", list);
             obj.put("selectedRemote", selectedRemote);
+            obj.put("pickerPrefs", preferences.getString("picker_tiles_v1", "{}"));
             JSONArray remotes = new JSONArray();
             for (int i = 0; i < library.size(); i++) {
                 IrplusCodec.Remote entry = library.get(i);
                 JSONObject info = new JSONObject();
                 info.put("index", i);
+                byte[] entryDigest = java.security.MessageDigest.getInstance("SHA-256").digest(
+                        IrplusCodec.write(entry).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                info.put("key", android.util.Base64.encodeToString(entryDigest,
+                        android.util.Base64.NO_WRAP | android.util.Base64.URL_SAFE));
                 String brand = entry.manufacturer.trim(), modelName = entry.model.trim();
                 String title = entry.displayName();
                 if (!modelName.isEmpty() && brand.toLowerCase(java.util.Locale.ROOT)
@@ -230,6 +235,11 @@ public final class GraphicalRemoteDialog extends Dialog {
                 preferences.edit().putBoolean("dedicated", enabled).apply();
                 applyDedicated(enabled);
             });
+        }
+        @JavascriptInterface public void savePicker(String json) {
+            if (json == null || json.length() > 100000) return;
+            try { new JSONObject(json); preferences.edit().putString("picker_tiles_v1", json).apply(); }
+            catch (Exception ignored) { }
         }
         @JavascriptInterface public void selectRemote(int index) {
             host.runOnUiThread(() -> {
