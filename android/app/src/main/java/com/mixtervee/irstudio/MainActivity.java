@@ -209,7 +209,8 @@ public class MainActivity extends Activity {
             return;
         }
         try {
-            GraphicalRemoteDialog dialog = new GraphicalRemoteDialog(this, remote, forceFullscreen);
+            GraphicalRemoteDialog dialog = new GraphicalRemoteDialog(this, remote, forceFullscreen,
+                    new ArrayList<>(remotes), selectedDevice, this::switchGraphicalRemote);
             activeRemoteDialog = dialog;
             dialog.setOnDismissListener(d -> {
                 if (activeRemoteDialog == dialog) activeRemoteDialog = null;
@@ -224,6 +225,18 @@ public class MainActivity extends Activity {
             activeRemoteDialog = null;
             toast("Could not open Remote Mode: " + error.getMessage());
         }
+    }
+
+    private void switchGraphicalRemote(int target, boolean fullscreen) {
+        if (target < 0 || target >= remotes.size() || target == selectedDevice
+                || activeRemoteDialog == null || isFinishing() || isDestroyed()) return;
+        GraphicalRemoteDialog previous = activeRemoteDialog;
+        activeRemoteDialog = null;
+        previous.dismiss();
+        selectedDevice = target;
+        deviceSpinner.setSelection(target);
+        renderRemote();
+        openGraphicalRemote(fullscreen);
     }
 
     private int dp(float value) {

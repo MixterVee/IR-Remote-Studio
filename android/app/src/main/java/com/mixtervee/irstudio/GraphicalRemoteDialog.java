@@ -32,10 +32,22 @@ public final class GraphicalRemoteDialog extends Dialog {
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private WebView web;
     private boolean closed, busy, dedicated;
+    private final int selectedRemote;
+    private final int remoteCount;
+    private final RemoteSwitch remoteSwitch;
 
-    public GraphicalRemoteDialog(Activity host, IrplusCodec.Remote remote, boolean forceFullscreen) {
+    public interface RemoteSwitch {
+        void select(int index, boolean fullscreen);
+    }
+
+    public GraphicalRemoteDialog(Activity host, IrplusCodec.Remote remote, boolean forceFullscreen,
+                                 List<IrplusCodec.Remote> library, int selectedRemote,
+                                 RemoteSwitch remoteSwitch) {
         super(host, android.R.style.Theme_Material_NoActionBar);
         this.host = host;
+        this.selectedRemote = selectedRemote;
+        this.remoteCount = library.size();
+        this.remoteSwitch = remoteSwitch;
         this.items = new ArrayList<>(remote.items);
         this.emitter = (ConsumerIrManager) host.getSystemService(Context.CONSUMER_IR_SERVICE);
         this.preferences = host.getSharedPreferences("remote_mode", Context.MODE_PRIVATE);
@@ -67,6 +79,28 @@ public final class GraphicalRemoteDialog extends Dialog {
                 list.put(row);
             }
             obj.put("items", list);
+            obj.put("selectedRemote", selectedRemote);
+            JSONArray remotes = new JSONArray();
+            for (int i = 0; i < library.size(); i++) {
+                IrplusCodec.Remote entry = library.get(i);
+                JSONObject info = new JSONObject();
+                info.put("index", i);
+                String brand = entry.manufacturer.trim(), modelName = entry.model.trim();
+                String title = entry.displayName();
+                if (!modelName.isEmpty() && brand.toLowerCase(java.util.Locale.ROOT)
+                        .endsWith(" " + modelName.toLowerCase(java.util.Locale.ROOT))) title = brand;
+                info.put("name", title);
+                int count = 0, learned = 0;
+                for (IrplusCodec.Item item : entry.items) {
+                    if (item.space) continue;
+                    count++;
+                    if (!item.prontoHex.isEmpty()) learned++;
+                }
+                info.put("count", count);
+                info.put("learned", learned);
+                remotes.put(info);
+            }
+            obj.put("remotes", remotes);
             data = obj.toString();
         } catch (Exception e) {
             throw new IllegalStateException("Could not prepare graphical remote", e);
@@ -142,8 +176,8 @@ public final class GraphicalRemoteDialog extends Dialog {
     }
 
     @Override public void onBackPressed() {
-        if (dedicated && web != null && !closed) {
-            web.evaluateJavascript("window.studioExitFullscreen()", null);
+        if (web != null && !closed) {
+            web.evaluateJavascript("window.studioHandleBack()", null);
         } else super.onBackPressed();
     }
 
@@ -195,6 +229,17 @@ public final class GraphicalRemoteDialog extends Dialog {
                 if (closed) return;
                 preferences.edit().putBoolean("dedicated", enabled).apply();
                 applyDedicated(enabled);
+            });
+        }
+        @JavascriptInterface public void selectRemote(int index) {
+            host.runOnUiThread(() -> {
+                if (closed || index < 0 || index >= remoteCount || index == selectedRemote) return;
+                if (busy) {
+                    if (web != null) web.evaluateJavascript(
+                            "window.studioPickerError('IR busy — try again')", null);
+                    return;
+                }
+                remoteSwitch.select(index, dedicated);
             });
         }
         @JavascriptInterface public void close() { host.runOnUiThread(() -> dismiss()); }
