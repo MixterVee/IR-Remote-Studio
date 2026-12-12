@@ -33,7 +33,7 @@ public final class GraphicalRemoteDialog extends Dialog {
     private WebView web;
     private boolean closed, busy, dedicated;
 
-    public GraphicalRemoteDialog(Activity host, IrplusCodec.Remote remote) {
+    public GraphicalRemoteDialog(Activity host, IrplusCodec.Remote remote, boolean forceFullscreen) {
         super(host, android.R.style.Theme_Material_NoActionBar);
         this.host = host;
         this.items = new ArrayList<>(remote.items);
@@ -52,7 +52,7 @@ public final class GraphicalRemoteDialog extends Dialog {
             styleKey = "style_" + android.util.Base64.encodeToString(digest,
                     android.util.Base64.NO_WRAP | android.util.Base64.URL_SAFE);
             obj.put("style", preferences.getString(styleKey, ""));
-            obj.put("dedicated", preferences.getBoolean("dedicated", false));
+            obj.put("dedicated", forceFullscreen || preferences.getBoolean("dedicated", true));
             obj.put("light", preferences.getBoolean("light", false));
             obj.put("emitter", emitter != null && emitter.hasIrEmitter());
             JSONArray list = new JSONArray();

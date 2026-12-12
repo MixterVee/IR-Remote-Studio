@@ -87,6 +87,8 @@ public class MainActivity extends Activity {
     private File pendingU1BackupExport;
     private boolean u1LearningConsent;
     private int selectedDevice = 0;
+    private boolean launchRemotePending;
+    private GraphicalRemoteDialog activeRemoteDialog;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -149,6 +151,18 @@ public class MainActivity extends Activity {
             }
         });
         readSavedRemotes();
+        launchRemotePending = savedInstanceState == null
+                || savedInstanceState.getBoolean("graphical_open", false);
+        if (savedInstanceState != null && !launchRemotePending) {
+            selectedDevice = savedInstanceState.getInt("workshop_selection", 0);
+        } else {
+            android.content.SharedPreferences p = getPreferences(MODE_PRIVATE);
+            int preferred = RemoteStartup.select(remotes, p.getInt("last_remote_index", -1),
+                    p.getString("last_remote_manufacturer", null),
+                    p.getString("last_remote_model", null));
+            if (preferred >= 0) selectedDevice = preferred;
+            else launchRemotePending = false;
+        }
         makeUi();
         refreshDevices();
         String availability = irManager != null && irManager.hasIrEmitter()
@@ -160,11 +174,56 @@ public class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         updateLearnerPanel();
+        if (launchRemotePending) {
+            launchRemotePending = false;
+            final int preferred = selectedDevice;
+            getWindow().getDecorView().post(() -> {
+                if (isFinishing() || isDestroyed() || activeRemoteDialog != null) return;
+                if (preferred < 0 || preferred >= remotes.size()) return;
+                selectedDevice = preferred;
+                deviceSpinner.setSelection(preferred);
+                openGraphicalRemote(true);
+            });
+        }
+    }
+
+    @Override protected void onSaveInstanceState(Bundle out) {
+        out.putBoolean("graphical_open", launchRemotePending ||
+                (activeRemoteDialog != null && activeRemoteDialog.isShowing()));
+        out.putInt("workshop_selection", selectedDevice);
+        super.onSaveInstanceState(out);
     }
 
     @Override protected void onDestroy() {
+        if (activeRemoteDialog != null) activeRemoteDialog.dismiss();
         if (u1Ble != null) u1Ble.close();
         super.onDestroy();
+    }
+
+    private void openGraphicalRemote(boolean forceFullscreen) {
+        if (activeRemoteDialog != null) return;
+        IrplusCodec.Remote remote = current();
+        if (remote == null) { toast("Import or create a remote first."); return; }
+        if (ocrustarLearning || u1TargetRemote != null) {
+            toast("Finish or cancel active learning before opening Remote Mode.");
+            return;
+        }
+        try {
+            GraphicalRemoteDialog dialog = new GraphicalRemoteDialog(this, remote, forceFullscreen);
+            activeRemoteDialog = dialog;
+            dialog.setOnDismissListener(d -> {
+                if (activeRemoteDialog == dialog) activeRemoteDialog = null;
+            });
+            dialog.show();
+            getPreferences(MODE_PRIVATE).edit()
+                    .putInt("last_remote_index", selectedDevice)
+                    .putString("last_remote_manufacturer", remote.manufacturer)
+                    .putString("last_remote_model", remote.model).apply();
+        } catch (RuntimeException error) {
+            if (activeRemoteDialog != null) activeRemoteDialog.dismiss();
+            activeRemoteDialog = null;
+            toast("Could not open Remote Mode: " + error.getMessage());
+        }
     }
 
     private int dp(float value) {
@@ -335,15 +394,7 @@ public class MainActivity extends Activity {
         actions.addView(tools, toolsParams);
 
         Button remoteModeButton = actionButton("Open graphical Remote Mode", TEAL);
-        remoteModeButton.setOnClickListener(v -> {
-            IrplusCodec.Remote remote = current();
-            if (remote == null) { toast("Import or create a remote first."); return; }
-            if (ocrustarLearning || u1TargetRemote != null) {
-                toast("Finish or cancel active learning before opening Remote Mode.");
-                return;
-            }
-            new GraphicalRemoteDialog(this, remote).show();
-        });
+        remoteModeButton.setOnClickListener(v -> openGraphicalRemote(false));
         LinearLayout.LayoutParams remoteModeParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(50));
         remoteModeParams.setMargins(0, dp(8), 0, 0);
