@@ -45,7 +45,7 @@
     </queries>
     <application
         android:allowBackup="true"
-        android:label="IR Studio v0.7.7 USB Preview"
+        android:label="IR Studio v0.7.8 USB Auto Preview"
         android:icon="@drawable/ir_remote_studio"
         android:roundIcon="@drawable/ir_remote_studio"
         android:theme="@style/IRStudioTheme"
@@ -55,11 +55,18 @@
             android:exported="false"/>
         <activity
             android:name="com.mixtervee.irstudio.MainActivity"
-            android:exported="true">
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
+            <intent-filter>
+                <action android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED"/>
+            </intent-filter>
+            <meta-data android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED"
+                android:resource="@xml/ocrustar_device_filter"/>
         </activity>
     </application>
 </manifest>

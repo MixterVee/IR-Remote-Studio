@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Field-tested Ocrustar D552 family only, not Harmony or generic USB. -->
+    <usb-device vendor-id="1116" product-id="306"/>
+</resources>

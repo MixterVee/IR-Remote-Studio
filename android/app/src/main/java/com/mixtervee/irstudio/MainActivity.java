@@ -171,9 +171,20 @@ public class MainActivity extends Activity {
         setStatus(availability);
     }
 
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        if(android.hardware.usb.UsbManager.ACTION_USB_DEVICE_ATTACHED.equals(intent.getAction())){
+            // Android owns app selection and USB grants. Never transmit on attach.
+            updateLearnerPanel();
+            if(activeRemoteDialog!=null)activeRemoteDialog.refreshTransmitter();
+        }
+    }
+
     @Override protected void onResume() {
         super.onResume();
         updateLearnerPanel();
+        if(activeRemoteDialog!=null)activeRemoteDialog.refreshTransmitter();
         if (launchRemotePending) {
             launchRemotePending = false;
             final int preferred = selectedDevice;
@@ -1729,29 +1740,34 @@ public class MainActivity extends Activity {
         }
     }
 
+    private boolean previewTransmitting;
     private void transmitPreview(String pronto) {
-        if (irManager == null || !irManager.hasIrEmitter()) {
-            toast("This phone does not expose an IR transmitter through Android.");
-            return;
-        }
+        if(previewTransmitting){toast("IR busy — try again");return;}
+        final boolean usb=TransmitterSettings.useUsb(this);
+        final UsbManager manager=TransmitterSettings.manager(this);
+        final UsbDevice dongle=TransmitterSettings.device(this);
+        if(usb){
+            if(dongle==null){toast("Ocrustar USB selected but not connected.");return;}
+            if(!manager.hasPermission(dongle)){OcrustarUsbLearner.requestPermission(this,manager,dongle);toast("Grant USB access, then tap the test command again.");return;}
+        }else if(irManager==null||!irManager.hasIrEmitter()){toast("Phone IR unavailable.");return;}
         final IrplusCodec.Signal signal;
-        try {
-            signal = IrplusCodec.decodePronto(pronto);
-        } catch (IllegalArgumentException bad) {
-            toast("Cannot transmit: " + bad.getMessage());
-            return;
-        }
-        new Thread(() -> {
-            try {
-                irManager.transmit(signal.carrierHz, signal.microseconds);
-                runOnUiThread(() -> {
-                    setStatus("Test transmitted. Did the target device respond?");
-                    toast("IR signal sent — check the target equipment");
-                });
-            } catch (RuntimeException error) {
-                runOnUiThread(() -> toast("IR test failed: " + error.getMessage()));
-            }
-        }, "IrStudioOneShotTest").start();
+        try{signal=IrplusCodec.decodePronto(pronto);}catch(IllegalArgumentException bad){toast("Cannot transmit: "+bad.getMessage());return;}
+        previewTransmitting=true;
+        new Thread(()->{
+            String message;
+            try{
+                if(usb)message=OcrustarUsbLearner.transmitD552(manager,dongle,signal);
+                else {irManager.transmit(signal.carrierHz,signal.microseconds);message="Phone IR sent — check the target equipment";}
+            }catch(RuntimeException e){message="IR test failed: "+e.getMessage();}
+            final String result=message;
+            runOnUiThread(()->{
+                previewTransmitting=false;
+                if(isFinishing()||isDestroyed())return;
+                setStatus(result);
+                if(result.startsWith("IR test failed"))new AlertDialog.Builder(this).setTitle("Transmission diagnostic").setMessage(result).setPositiveButton("OK",null).show();
+                else toast(result);
+            });
+        },"IrStudioOneShotTest").start();
     }
 
     private void manageRemote(IrplusCodec.Remote remote) {

@@ -70,7 +70,7 @@ final class RemoteDatabase {
     private static void preview(Activity host,IrplusCodec.Remote remote,Consumer<IrplusCodec.Remote> onImport,Consumer<String> test){
         int count=0;for(IrplusCodec.Item i:remote.items)if(!i.prontoHex.isEmpty())count++;
         LinearLayout panel=new LinearLayout(host);panel.setOrientation(1);
-        TextView summary=new TextView(host);summary.setPadding(24,12,24,12);summary.setText(count+" compatible / "+remote.items.size()+" buttons. Tap a compatible button to test via phone IR. Unsupported buttons are retained without a signal.");panel.addView(summary);
+        TextView summary=new TextView(host);summary.setPadding(24,12,24,12);summary.setText(count+" compatible / "+remote.items.size()+" buttons. Tap a compatible button to test using the selected IR transmitter (automatic, phone or USB). Unsupported buttons are retained without a signal.");panel.addView(summary);
         ListView list=new ListView(host);panel.addView(list,new LinearLayout.LayoutParams(-1,0,1));
         List<String> names=new ArrayList<>();for(IrplusCodec.Item i:remote.items)names.add(i.label+(i.prontoHex.isEmpty()?" · needs capture":" · test"));
         list.setAdapter(new ArrayAdapter<>(host,android.R.layout.simple_list_item_1,names));

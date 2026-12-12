@@ -21,7 +21,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 
-/** Offline graphical controller. No USB writes, cloud calls or changes to saved remotes. */
+/** Offline graphical controller with phone and supported USB IR transmission. */
 public final class GraphicalRemoteDialog extends Dialog {
     private final Activity host;
     private final InstalledIconPacks iconPacks;
@@ -35,7 +35,21 @@ public final class GraphicalRemoteDialog extends Dialog {
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final ExecutorService inspectionWorker = Executors.newSingleThreadExecutor();
     private WebView web;
-    private boolean closed, busy, dedicated, usbTransmit;
+    private boolean closed, busy, dedicated, usbTransmit, receiverRegistered;
+    private int originalOrientation;
+    private boolean orientationOwned;
+    private boolean usbConnected, usbPermitted;
+    private final android.content.BroadcastReceiver usbEvents=new android.content.BroadcastReceiver(){
+        @Override public void onReceive(Context context,android.content.Intent intent){
+            String action=intent.getAction();
+            if(android.hardware.usb.UsbManager.ACTION_USB_DEVICE_ATTACHED.equals(action)
+                    ||android.hardware.usb.UsbManager.ACTION_USB_DEVICE_DETACHED.equals(action)){
+                refreshTransmitter();
+                // Some vendor ROMs update enumeration just after broadcasting.
+                if(web!=null)web.postDelayed(()->refreshTransmitter(),200);
+            }
+        }
+    };
     private int selectedRemote;
     private final int remoteCount;
     private final RemoteSwitch remoteSwitch;
@@ -55,6 +69,8 @@ public final class GraphicalRemoteDialog extends Dialog {
         this.remoteSwitch = remoteSwitch;
         this.emitter = (ConsumerIrManager) host.getSystemService(Context.CONSUMER_IR_SERVICE);
         this.preferences = host.getSharedPreferences("remote_mode", Context.MODE_PRIVATE);
+        originalOrientation=host.getRequestedOrientation();
+        usbTransmit=TransmitterSettings.useUsb(host);
         prepareRemote(selectedRemote, forceFullscreen || preferences.getBoolean("dedicated", true));
     }
 
@@ -80,6 +96,7 @@ public final class GraphicalRemoteDialog extends Dialog {
             obj.put("appAppearance", preferences.getString("app_appearance_v1", "graphite"));
             obj.put("emitter", emitter != null && emitter.hasIrEmitter());
             obj.put("usbTransmit",usbTransmit);
+            obj.put("txMode",TransmitterSettings.mode(host));
             JSONArray list = new JSONArray();
             for (int i = 0; i < nextItems.size(); i++) {
                 IrplusCodec.Item item = nextItems.get(i);
@@ -132,6 +149,12 @@ public final class GraphicalRemoteDialog extends Dialog {
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
+        android.content.IntentFilter usbFilter=new android.content.IntentFilter();
+        usbFilter.addAction(android.hardware.usb.UsbManager.ACTION_USB_DEVICE_ATTACHED);
+        usbFilter.addAction(android.hardware.usb.UsbManager.ACTION_USB_DEVICE_DETACHED);
+        if(android.os.Build.VERSION.SDK_INT>=33)host.registerReceiver(usbEvents,usbFilter,Context.RECEIVER_NOT_EXPORTED);
+        else host.registerReceiver(usbEvents,usbFilter);
+        receiverRegistered=true;
         web = new WebView(host);
         web.setBackgroundColor(0xff1a232e);
         web.getSettings().setJavaScriptEnabled(true);
@@ -230,6 +253,7 @@ public final class GraphicalRemoteDialog extends Dialog {
         }
         if (enabled) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        updateRotation();
         if(web!=null && android.os.Build.VERSION.SDK_INT>=28) {
             web.requestApplyInsets();
             web.post(() -> {if(web!=null)publishHeaderInsets(web.getRootWindowInsets());});
@@ -239,7 +263,7 @@ public final class GraphicalRemoteDialog extends Dialog {
     @Override public void onWindowFocusChanged(boolean focus) {
         super.onWindowFocusChanged(focus);
         if (focus && dedicated && !closed) applyDedicated(true);
-        if(focus&&!closed)publishTransmitter();
+        if(focus&&!closed)refreshTransmitter();
     }
 
     @Override public void onBackPressed() {
@@ -258,23 +282,63 @@ public final class GraphicalRemoteDialog extends Dialog {
     }
     private void publishTransmitter(){
         if(closed||web==null)return;
-        web.evaluateJavascript("if(window.studioTransmitter)window.studioTransmitter("+usbTransmit+")",null);
+        web.evaluateJavascript("if(window.studioTransmitter)window.studioTransmitter("+usbTransmit+","
+                +JSONObject.quote(TransmitterSettings.mode(host))+","+usbConnected+","+usbPermitted+")",null);
+    }
+    private void updateRotation(){
+        if(closed||host.isFinishing())return;
+        boolean flip=TransmitterPolicy.rotate(TransmitterSettings.mode(host),
+                TransmitterSettings.device(host)!=null,TransmitterSettings.rotate(host),dedicated);
+        if(flip){
+            if(!orientationOwned){originalOrientation=host.getRequestedOrientation();orientationOwned=true;}
+            if(host.getRequestedOrientation()!=android.content.pm.ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT)
+                host.setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT);
+        }else if(orientationOwned){
+            orientationOwned=false;
+            if(host.getRequestedOrientation()!=originalOrientation)host.setRequestedOrientation(originalOrientation);
+        }
+    }
+    public void refreshTransmitter(){
+        if(closed)return;
+        android.hardware.usb.UsbManager manager=usbManager();
+        android.hardware.usb.UsbDevice device=OcrustarUsbLearner.findD552(manager);
+        usbConnected=device!=null;usbPermitted=usbConnected&&manager.hasPermission(device);
+        usbTransmit=TransmitterPolicy.useUsb(TransmitterSettings.mode(host),usbConnected);
+        publishTransmitter();updateRotation();
     }
     private void chooseTransmitter(){
         if(closed||busy)return;
         android.hardware.usb.UsbManager manager=usbManager();
         android.hardware.usb.UsbDevice dongle=OcrustarUsbLearner.findD552(manager);
-        String usbLabel="Ocrustar USB-C (experimental)"+(dongle==null?" — not connected":manager.hasPermission(dongle)?" — connected":" — permission needed");
-        new android.app.AlertDialog.Builder(host).setTitle("IR transmitter")
-            .setSingleChoiceItems(new String[]{"Phone built-in IR",usbLabel},usbTransmit?1:0,(dialog,which)->{
-                dialog.dismiss();
-                usbTransmit=which==1;
-                publishTransmitter();
-                if(usbTransmit){
-                    if(dongle==null)status("USB unavailable — insert Ocrustar 045C:0132");
-                    else if(!manager.hasPermission(dongle)){OcrustarUsbLearner.requestPermission(host,manager,dongle);status("USB permission required — grant, then tap a command");}
-                    else status("USB selected — tap a command to test");
-                }else status("Phone IR selected");
+        final String[] modes={"auto","phone","usb"};
+        String selected=TransmitterSettings.mode(host);
+        android.widget.LinearLayout content=new android.widget.LinearLayout(host);content.setOrientation(1);
+        int pad=(int)(20*host.getResources().getDisplayMetrics().density);
+        content.setPadding(pad,pad/2,pad,pad/2);
+        android.widget.RadioGroup choices=new android.widget.RadioGroup(host);
+        String[] names={"Automatic — prefer connected Ocrustar","Phone built-in IR","Ocrustar USB-C only"};
+        for(int i=0;i<modes.length;i++){
+            android.widget.RadioButton b=new android.widget.RadioButton(host);b.setId(100+i);b.setText(names[i]);choices.addView(b);
+            if(modes[i].equals(selected))choices.check(b.getId());
+        }
+        content.addView(choices);
+        android.widget.CheckBox rotate=new android.widget.CheckBox(host);
+        rotate.setText("Rotate 180° in fullscreen when using Ocrustar");rotate.setChecked(TransmitterSettings.rotate(host));content.addView(rotate);
+        android.widget.TextView info=new android.widget.TextView(host);
+        info.setText(dongle==null?"Ocrustar not connected":manager.hasPermission(dongle)?"Ocrustar connected · USB access granted":"Ocrustar connected · USB permission needed");
+        content.addView(info);
+        new android.app.AlertDialog.Builder(host).setTitle("IR transmitter").setView(content)
+            .setPositiveButton("Apply",(dialog,which)->{
+                int index=choices.getCheckedRadioButtonId()-100;
+                if(index<0||index>=modes.length)return;
+                TransmitterSettings.set(host,modes[index],rotate.isChecked());
+                refreshTransmitter();
+                android.hardware.usb.UsbDevice current=OcrustarUsbLearner.findD552(manager);
+                if(usbTransmit&&current!=null&&!manager.hasPermission(current)){
+                    OcrustarUsbLearner.requestPermission(host,manager,current);
+                    status("USB permission required — grant, then tap a command");
+                }else if(usbTransmit&&current==null)status("USB unavailable — insert Ocrustar 045C:0132");
+                else status(usbTransmit?"USB selected":"Phone IR selected");
             }).setNegativeButton("Cancel",null).show();
     }
 
@@ -283,6 +347,7 @@ public final class GraphicalRemoteDialog extends Dialog {
         IrplusCodec.Item item = items.get(index);
         if (item.space || item.prontoHex.isEmpty()) { status("Not learned"); return; }
         if (busy) { status("IR busy — try again"); return; }
+        refreshTransmitter();
         final boolean useUsb=usbTransmit;
         final android.hardware.usb.UsbManager manager=useUsb?usbManager():null;
         final android.hardware.usb.UsbDevice dongle=useUsb?OcrustarUsbLearner.findD552(manager):null;
@@ -416,6 +481,7 @@ public final class GraphicalRemoteDialog extends Dialog {
                 if (closed) return;
                 preferences.edit().putBoolean("dedicated", enabled).apply();
                 if (dedicated != enabled) applyDedicated(enabled);
+                refreshTransmitter();
             });
         }
         @JavascriptInterface public void savePicker(String json) {
@@ -449,6 +515,7 @@ public final class GraphicalRemoteDialog extends Dialog {
     @Override protected void onStop() {
         applyDedicated(false);
         closed = true;
+        if(receiverRegistered){try{host.unregisterReceiver(usbEvents);}catch(IllegalArgumentException ignored){}receiverRegistered=false;}
         worker.shutdownNow();
         inspectionWorker.shutdownNow();
         if (web != null) {
