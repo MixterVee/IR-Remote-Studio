@@ -76,7 +76,7 @@ public final class GraphicalRemoteDialog extends Dialog {
             obj.put("style", preferences.getString(nextStyleKey, ""));
             obj.put("dedicated", fullscreen);
             obj.put("revision", nextRevision);
-            obj.put("light", preferences.getBoolean("light", false));
+            obj.put("appAppearance", preferences.getString("app_appearance_v1", "graphite"));
             obj.put("emitter", emitter != null && emitter.hasIrEmitter());
             JSONArray list = new JSONArray();
             for (int i = 0; i < nextItems.size(); i++) {
@@ -250,8 +250,11 @@ public final class GraphicalRemoteDialog extends Dialog {
                 catch (Exception ignored) { }
             });
         }
-        @JavascriptInterface public void theme(boolean light) {
-            preferences.edit().putBoolean("light", light).apply();
+        @JavascriptInterface public void saveAppAppearance(String value) {
+            if (value == null || !java.util.Arrays.asList("graphite", "pearl", "black", "silver",
+                    "black-aluminum", "gunmetal", "blue-steel", "copper", "titanium",
+                    "champagne", "dark-satin").contains(value)) return;
+            preferences.edit().putString("app_appearance_v1", value).apply();
         }
         @JavascriptInterface public void fullscreen(boolean enabled) {
             host.runOnUiThread(() -> {
