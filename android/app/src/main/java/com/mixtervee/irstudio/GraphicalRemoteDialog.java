@@ -237,6 +237,11 @@ public final class GraphicalRemoteDialog extends Dialog {
 
     public final class Bridge {
         @JavascriptInterface public String installedPacks() { return iconPacks.packs(); }
+        @JavascriptInterface public String iconManagerPrefs() { return preferences.getString("icon_manager_v1","{}"); }
+        @JavascriptInterface public void saveIconManagerPrefs(String json) {
+            if(json==null||json.length()>100000)return;
+            try {new JSONObject(json);preferences.edit().putString("icon_manager_v1",json).apply();}catch(Exception ignored){}
+        }
         @JavascriptInterface public String packPage(String pkg, String query, int offset) { return iconPacks.page(pkg, query, offset); }
         @JavascriptInterface public String packImage(String reference) { return iconPacks.image(reference); }
         @JavascriptInterface public String data() { return data; }

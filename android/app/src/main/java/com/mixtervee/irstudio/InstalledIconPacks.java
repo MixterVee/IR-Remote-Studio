@@ -1,6 +1,11 @@
 package com.mixtervee.irstudio;
 
 import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import android.content.res.Resources;
 import android.content.res.XmlResourceParser;
 import android.graphics.Bitmap;
@@ -20,14 +25,16 @@ import java.util.Locale;
 import java.util.TreeSet;
 import java.util.List;
 
-/** Read only public drawable resources from two locally installed icon packs.
+/** Discover compatible locally installed icon packs and read their public drawable catalogs.
  * No APK extraction, redistribution, network access or licensing bypass.
  */
 final class InstalledIconPacks {
-    private static final String[] PACKAGES = {
-        "com.jndapp.lux.iconpack", "com.jndapp.line.x.iconpack"
-    };
-    private static final String[] LABELS = {"LuX", "LineX"};
+    // Legacy visibility declarations keep existing assignments working even if
+    // a paid pack does not advertise one of the common launcher intents.
+    private static final String[] LEGACY = {"com.jndapp.lux.iconpack", "com.jndapp.line.x.iconpack"};
+    private static final String[] ACTIONS = {"org.adw.launcher.THEMES", "org.adw.ActivityStarter.THEMES", "org.adw.launcher.icons.ACTION_PICK_ICON", "com.novalauncher.THEME", "com.teslacoilsw.launcher.THEME", "com.anddoes.launcher.THEME", "com.gau.go.launcherex.theme", "com.fede.launcher.THEME_ICONPACK", "com.dlto.atom.launcher.THEME", "com.sonymobile.home.ICON_PACK", "ch.deletescape.lawnchair.ICONPACK", "net.oneplus.launcher.icons.ICONPACK"};
+    private final Map<String,String> discovered = new LinkedHashMap<>();
+    private boolean discoveryComplete;
     private final Context context;
     private final HashMap<String,List<String>> catalogs = new HashMap<>();
     private final LruCache<String,String> images = new LruCache<String,String>(2_000_000) {
@@ -35,23 +42,52 @@ final class InstalledIconPacks {
     };
     InstalledIconPacks(Context context) { this.context = context.getApplicationContext(); }
 
+    private void addPack(PackageManager pm,String pkg) {
+        if(pkg==null||pkg.equals(context.getPackageName())||discovered.containsKey(pkg))return;
+        try {
+            android.content.pm.ApplicationInfo info=pm.getApplicationInfo(pkg,0);
+            if(!info.enabled)return;
+            Resources r=pm.getResourcesForApplication(info);
+            boolean catalog=false;
+            for(String file:new String[]{"drawable","appfilter"}) {
+                if(r.getIdentifier(file,"xml",pkg)!=0){catalog=true;break;}
+                try(InputStream in=r.getAssets().open(file+".xml")){catalog=true;break;}catch(Exception ignored){}
+            }
+            if(catalog)discovered.put(pkg,pm.getApplicationLabel(info).toString());
+        }catch(Exception ignored){}
+    }
+    private void discover(boolean refresh) {
+        if(discoveryComplete&&!refresh)return;
+        discovered.clear();catalogs.clear();images.evictAll();
+        PackageManager pm=context.getPackageManager();
+        for(String pkg:LEGACY)addPack(pm,pkg);
+        for(String action:ACTIONS){
+            try {
+                for(ResolveInfo info:pm.queryIntentActivities(new Intent(action),0))
+                    if(info.activityInfo!=null)addPack(pm,info.activityInfo.packageName);
+                Intent category=new Intent(Intent.ACTION_MAIN).addCategory(action);
+                for(ResolveInfo info:pm.queryIntentActivities(category,0))
+                    if(info.activityInfo!=null)addPack(pm,info.activityInfo.packageName);
+            }catch(Exception ignored){}
+        }
+        discoveryComplete=true;
+    }
     private boolean allowed(String pkg) {
-        for (String p : PACKAGES) if (p.equals(pkg)) return true;
-        return false;
+        discover(false);
+        return discovered.containsKey(pkg);
     }
     private Resources resources(String pkg) throws Exception {
-        if (!allowed(pkg)) throw new IllegalArgumentException("Unsupported pack");
+        if (!allowed(pkg)) throw new IllegalArgumentException("Unavailable or incompatible icon pack");
         return context.getPackageManager().getResourcesForApplication(pkg);
     }
     synchronized String packs() {
-        JSONArray result = new JSONArray();
-        for (int i=0;i<PACKAGES.length;i++) {
-            try {
-                resources(PACKAGES[i]);
-                JSONObject row = new JSONObject();
-                row.put("id",PACKAGES[i]); row.put("name",LABELS[i]); result.put(row);
-            } catch (Exception ignored) {}
-        }
+        discover(true);
+        JSONArray result=new JSONArray();
+        List<Map.Entry<String,String>> entries=new ArrayList<>(discovered.entrySet());
+        entries.sort((a,b)->a.getValue().compareToIgnoreCase(b.getValue()));
+        for(Map.Entry<String,String> e:entries)try{
+            JSONObject row=new JSONObject();row.put("id",e.getKey());row.put("name",e.getValue());result.put(row);
+        }catch(Exception ignored){}
         return result.toString();
     }
 
@@ -100,7 +136,7 @@ final class InstalledIconPacks {
         return result.toString();
     }
     synchronized String image(String reference) {
-        if(reference==null||reference.length()>280)return "";
+        if(reference==null||reference.length()>480)return "";
         String[] pair=reference.split(":",-1);
         if(pair.length!=2||!allowed(pair[0])||!pair[1].matches("[a-zA-Z0-9_]{1,200}"))return "";
         String cached=images.get(reference);if(cached!=null)return cached;
