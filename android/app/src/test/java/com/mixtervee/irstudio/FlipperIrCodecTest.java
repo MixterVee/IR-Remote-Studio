@@ -41,7 +41,12 @@ public class FlipperIrCodecTest {
   IrplusCodec.Signal s=signal("Kaseikyo","21 34 12 01","56 01 00 00");
   assertEquals(38000,s.carrierHz,250);assertEquals(100,s.microseconds.length);near(3456,s.microseconds[0]);near(1728,s.microseconds[1]);
   int[] bytes=new int[6];for(int i=0;i<48;i++)if(s.microseconds[3+2*i]>864)bytes[i/8]|=1<<(i%8);
-  assertArrayEquals(new int[]{0x34,0x12,0x24,0x61,0x55,0x10},bytes);
+  assertArrayEquals(new int[]{0x34,0x12,0x24,0x61,0x55,0x10},bytes);near(74000,s.microseconds[99]);
+ }
+ @Test public void rawLongGapDoesNotOverflow(){
+  IrplusCodec.Signal s=IrplusCodec.decodePronto(WinLircCodec.encode(38000,java.util.Arrays.asList(432,74000,432,130000)));
+  assertEquals(4,s.microseconds.length);
+  near(74000,s.microseconds[1]);near(130000,s.microseconds[3]);
  }
  @Test public void rejectsOutOfRangeSony(){
   String body="Filetype: IR signals file\nVersion: 1\nname: Test\ntype: parsed\nprotocol: SIRC\naddress: 20 00 00 00\ncommand: 01 00 00 00\n";

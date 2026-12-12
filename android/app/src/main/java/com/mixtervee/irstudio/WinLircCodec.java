@@ -143,7 +143,8 @@ final class WinLircCodec {
         StringBuilder out=new StringBuilder(String.format(Locale.ROOT,"0000 %04X %04X 0000",divisor,times.size()/2));
         long total=0;
         for(int duration:times) {
-            long word=Math.round(duration*actual/1_000_000.0);
+            // Promote before multiplying: long IR gaps can overflow a 32-bit int.
+            long word=Math.round((long)duration*actual/1_000_000.0);
             total+=duration;
             if(word<1||word>65535||total>=1_950_000)throw new InvalidCommand("Timing outside supported range.");
             out.append(String.format(Locale.ROOT," %04X",word));
