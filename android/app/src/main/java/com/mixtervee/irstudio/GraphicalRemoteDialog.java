@@ -33,6 +33,7 @@ public final class GraphicalRemoteDialog extends Dialog {
     private volatile String data;
     private String styleKey;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private final ExecutorService inspectionWorker = Executors.newSingleThreadExecutor();
     private WebView web;
     private boolean closed, busy, dedicated;
     private int selectedRemote;
@@ -239,34 +240,69 @@ public final class GraphicalRemoteDialog extends Dialog {
         @JavascriptInterface public String packPage(String pkg, String query, int offset) { return iconPacks.page(pkg, query, offset); }
         @JavascriptInterface public String packImage(String reference) { return iconPacks.image(reference); }
         @JavascriptInterface public String data() { return data; }
+        @JavascriptInterface public void scanDuplicates(int generation) {
+            host.runOnUiThread(() -> {
+                if (closed || generation != revision || web == null) return;
+                List<IrplusCodec.Item> snapshot = new ArrayList<>(items);
+                try {
+                    inspectionWorker.execute(() -> {
+                        try {
+                            IrSignalIndex index = new IrSignalIndex(snapshot);
+                            JSONObject result = new JSONObject();
+                            result.put("revision",generation);
+                            result.put("valid",index.valid); result.put("missing",index.missing); result.put("invalid",index.invalid);
+                            JSONArray groups=new JSONArray();
+                            for (java.util.Map.Entry<IrSignalIndex.Key,List<Integer>> e:index.groups.entrySet()) {
+                                if(e.getValue().size()<2)continue;
+                                JSONObject group=new JSONObject();group.put("fingerprint",e.getKey().fingerprint());
+                                JSONArray ids=new JSONArray();for(int id:e.getValue())ids.put(id);
+                                group.put("ids",ids);groups.put(group);
+                            }
+                            result.put("groups",groups);
+                            host.runOnUiThread(() -> {
+                                if (!closed && generation==revision && web!=null)
+                                    web.evaluateJavascript("window.studioDuplicates(JSON.parse("+JSONObject.quote(result.toString())+"))",null);
+                            });
+                        } catch(Exception error) {
+                            host.runOnUiThread(() -> {
+                                if(!closed&&generation==revision&&web!=null)
+                                    web.evaluateJavascript("window.studioDuplicateError()",null);
+                            });
+                        }
+                    });
+                }catch(RejectedExecutionException ignored){}
+            });
+        }
         @JavascriptInterface public void inspectCommand(int id, int generation) {
             host.runOnUiThread(() -> {
                 if (closed || generation != revision || id < 0 || id >= items.size() || items.get(id).space || web == null) return;
+                List<IrplusCodec.Item> snapshot=new ArrayList<>(items);
                 try {
-                    JSONObject result = new JSONObject();
-                    IrplusCodec.Item item = items.get(id);
-                    result.put("id", id); result.put("revision", generation);
-                    result.put("value", item.prontoHex);
-                    JSONArray matches = new JSONArray();
-                    result.put("matches", matches);
-                    try {
-                        IrplusCodec.Signal signal = IrplusCodec.decodePronto(item.prontoHex);
-                        result.put("carrierHz", signal.carrierHz);
-                        result.put("pulses", signal.microseconds.length);
-                        for (int i=0;i<items.size();i++) {
-                            IrplusCodec.Item candidate=items.get(i);
-                            if (i==id || candidate.space || candidate.prontoHex.isEmpty()) continue;
+                    inspectionWorker.execute(() -> {
+                        try {
+                            JSONObject result=new JSONObject();
+                            IrplusCodec.Item item=snapshot.get(id);
+                            result.put("id",id);result.put("revision",generation);result.put("value",item.prontoHex);
+                            JSONArray matches=new JSONArray();result.put("matches",matches);
                             try {
-                                IrplusCodec.Signal other=IrplusCodec.decodePronto(candidate.prontoHex);
-                                if (signal.carrierHz==other.carrierHz && java.util.Arrays.equals(signal.microseconds, other.microseconds)) {
-                                    JSONObject match=new JSONObject();
-                                    match.put("id",i);match.put("label",candidate.label);matches.put(match);
+                                IrplusCodec.Signal signal=IrplusCodec.decodePronto(item.prontoHex);
+                                IrSignalIndex.Key key=new IrSignalIndex.Key(signal);
+                                result.put("carrierHz",signal.carrierHz);result.put("pulses",signal.microseconds.length);
+                                result.put("fingerprint",key.fingerprint());
+                                IrSignalIndex index=new IrSignalIndex(snapshot);
+                                List<Integer> ids=index.groups.get(key);
+                                if(ids!=null)for(int other:ids){
+                                    if(other==id)continue;
+                                    JSONObject match=new JSONObject();match.put("id",other);match.put("label",snapshot.get(other).label);matches.put(match);
                                 }
-                            } catch (IllegalArgumentException ignored) {}
-                        }
-                    } catch (IllegalArgumentException e) { result.put("error",item.prontoHex.isEmpty()?"No saved signal to compare.":"Invalid saved signal: "+e.getMessage()); }
-                    web.evaluateJavascript("window.studioInspection(JSON.parse("+JSONObject.quote(result.toString())+"))",null);
-                } catch (Exception ignored) {}
+                            }catch(IllegalArgumentException e){result.put("error",item.prontoHex.isEmpty()?"No saved signal to compare.":"Invalid saved signal: "+e.getMessage());}
+                            host.runOnUiThread(() -> {
+                                if(!closed&&generation==revision&&web!=null)
+                                    web.evaluateJavascript("window.studioInspection(JSON.parse("+JSONObject.quote(result.toString())+"))",null);
+                            });
+                        }catch(Exception ignored){}
+                    });
+                }catch(RejectedExecutionException ignored){}
             });
         }
         @JavascriptInterface public void press(int id, boolean haptic, int generation) {
@@ -325,6 +361,7 @@ public final class GraphicalRemoteDialog extends Dialog {
         applyDedicated(false);
         closed = true;
         worker.shutdownNow();
+        inspectionWorker.shutdownNow();
         if (web != null) {
             web.removeJavascriptInterface("Studio");
             web.stopLoading();
