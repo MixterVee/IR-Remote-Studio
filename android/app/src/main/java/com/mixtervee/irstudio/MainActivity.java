@@ -433,7 +433,7 @@ public class MainActivity extends Activity {
         // Important: never combine setMessage() with setItems(); Android
         // hides list choices when both are specified in the same dialog.
         final String[] options = {
-                "Import .irplus remote",
+                "Import .irplus remotes (multiple files)",
                 "Export selected remote (.irplus)",
                 "Export Ocrustar UIR JSON (experimental)",
                 "Layout Editor",
@@ -2031,10 +2031,83 @@ public class MainActivity extends Activity {
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         intent.setType("*/*");
         intent.addCategory(Intent.CATEGORY_OPENABLE);
-        intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[] {
-                "application/xml", "text/xml", "application/octet-stream", "text/plain"
-        });
+        // Some Android file providers classify .irplus as an unknown MIME type.
+        intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
         startActivityForResult(intent, IMPORT_DEVICE);
+    }
+
+    private void importRemoteFiles(List<Uri> files) {
+        if (files.size() > 100) {
+            toast("Select up to 100 files per import.");
+            return;
+        }
+        final List<IrplusCodec.Remote> existing = new ArrayList<>(remotes);
+        final android.app.ProgressDialog progress = new android.app.ProgressDialog(this);
+        progress.setTitle("Importing IRplus remotes");
+        progress.setMessage("Reading selected files…");
+        progress.setProgressStyle(android.app.ProgressDialog.STYLE_HORIZONTAL);
+        progress.setMax(files.size());
+        progress.setCancelable(false);
+        progress.show();
+        new Thread(() -> {
+            final BatchRemoteImport batch = new BatchRemoteImport(existing);
+            final List<String> issues = new ArrayList<>();
+            int count = 0;
+            for (Uri uri : files) {
+                if (isDestroyed() || isFinishing()) break;
+                try (InputStream input = getContentResolver().openInputStream(uri)) {
+                    if (input == null) throw new IllegalArgumentException("Cannot open file");
+                    List<IrplusCodec.Remote> parsed = IrplusCodec.read(input);
+                    batch.add(parsed);
+                } catch (Exception error) {
+                    String filename = uri.getLastPathSegment();
+                    try (android.database.Cursor cursor = getContentResolver().query(uri,
+                            new String[]{android.provider.OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+                        if (cursor != null && cursor.moveToFirst()) filename = cursor.getString(0);
+                    } catch (Exception ignored) {}
+                    if (filename == null) filename = "Selected file";
+                    issues.add(filename + ": " + (error.getMessage() == null
+                            ? error.getClass().getSimpleName() : error.getMessage()));
+                }
+                final int completed = ++count;
+                runOnUiThread(() -> { if (!isDestroyed() && progress.isShowing()) progress.setProgress(completed); });
+            }
+            runOnUiThread(() -> {
+                if (isDestroyed() || isFinishing()) return;
+                progress.dismiss();
+                if (!remotes.equals(existing)) {
+                    toast("Library changed during import. Please retry.");
+                    return;
+                }
+                int before = remotes.size(), previous = selectedDevice;
+                int imported = batch.added.size();
+                if (imported > 0) {
+                    remotes.addAll(batch.added);
+                    try {
+                        // Keep the same size limit used by startup/restore; do
+                        // not create a library that cannot be loaded again.
+                        if (libraryJson().getBytes(StandardCharsets.UTF_8).length > 2_000_000)
+                            throw new IllegalArgumentException("Combined library exceeds 2 MB. Nothing was added.");
+                        saveRemotes();
+                        selectedDevice = before;
+                        refreshDevices();
+                    } catch (Exception error) {
+                        remotes.subList(before, remotes.size()).clear();
+                        selectedDevice = previous;
+                        refreshDevices();
+                        issues.add("Save failed: " + error.getMessage());
+                        imported = 0;
+                    }
+                }
+                String summary = "Imported: " + imported + "\nExact duplicates skipped: "
+                        + batch.duplicates + "\nLibrary limit skipped: " + batch.overLimit
+                        + "\nFiles with errors: " + issues.size();
+                if (!issues.isEmpty()) summary += "\n\n" + android.text.TextUtils.join("\n", issues);
+                setStatus("Imported " + imported + " remote(s).");
+                new AlertDialog.Builder(this).setTitle("Import results")
+                        .setMessage(summary).setPositiveButton("OK", null).show();
+            });
+        }, "IrStudioBatchImport").start();
     }
 
     private void openExport() {
@@ -2090,36 +2163,21 @@ public class MainActivity extends Activity {
     @Override @SuppressWarnings("deprecation")
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (resultCode != RESULT_OK || data == null || data.getData() == null) return;
-        Uri uri = data.getData();
+        if (resultCode != RESULT_OK || data == null) return;
         if (requestCode == IMPORT_DEVICE) {
-            try (InputStream input = getContentResolver().openInputStream(uri)) {
-                if (input == null) throw new IllegalArgumentException("Could not open the selected file.");
-                byte[] xml = readLimited(input, 2_000_000);
-                List<IrplusCodec.Remote> added = IrplusCodec.read(new ByteArrayInputStream(xml));
-                int firstNew = remotes.size();
-                if (firstNew + added.size() > 100) {
-                    throw new IllegalArgumentException("Library limit is 100 imported remotes.");
-                }
-                remotes.addAll(added);
-                selectedDevice = firstNew;
-                saveRemotes();
-                refreshDevices();
-                setStatus("Imported " + added.size() + " remote(s). Tap a button to transmit IR.");
-            } catch (Exception exception) {
-                String reason = exception.getMessage();
-                if (reason == null || reason.trim().isEmpty()) {
-                    reason = exception.getClass().getSimpleName();
-                }
-                setStatus("Import failed: " + reason);
-                new AlertDialog.Builder(this)
-                    .setTitle("Could not import remote")
-                    .setMessage(reason + "\n\nChoose a PRONTO_HEX .irplus file exported from IR Remote Studio on Windows. "
-                        + "If it still fails, send us this exact error message.")
-                    .setPositiveButton("OK", null)
-                    .show();
+            java.util.LinkedHashSet<Uri> selected = new java.util.LinkedHashSet<>();
+            android.content.ClipData clips = data.getClipData();
+            if (clips != null) for (int i = 0; i < clips.getItemCount(); i++) {
+                Uri uri = clips.getItemAt(i).getUri();
+                if (uri != null) selected.add(uri);
             }
-        } else if (requestCode == IMPORT_U1_BACKUP) {
+            if (data.getData() != null) selected.add(data.getData());
+            if (!selected.isEmpty()) importRemoteFiles(new ArrayList<>(selected));
+            return;
+        }
+        Uri uri = data.getData();
+        if (uri == null) return;
+        if (requestCode == IMPORT_U1_BACKUP) {
             File temporary = new File(getCacheDir(), "u1-import-pending.json");
             try {
                 try (InputStream input = getContentResolver().openInputStream(uri);

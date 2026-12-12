@@ -1,0 +1,2 @@
+## v0.6.1 batch import
+Workshop > Tools & Settings > Import .irplus remotes (multiple files). Use Android's document picker multi-select. Supports existing PRONTO_HEX parser and multi-device XML; other formats may be rejected. Appends valid remotes, skips exact portable duplicates, preserves same-name different-content remotes, reports errors, keeps 100-remote and 2 MB stored library limit. No deletion/replacement. Same application ID/signing. Tests added; Android document picker/device verification pending.
