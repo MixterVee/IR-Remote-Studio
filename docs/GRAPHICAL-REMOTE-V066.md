@@ -1,0 +1,2 @@
+# v0.6.6
+Restore the two user-confirmed icon-only IRplus glyphs: FF4BF descending horizontal bars, FF150 clock. Render as vector icons, show descriptive names in the graphical editor/accessibility, preserve stored labels, Pronto data, and persistent style keys. Applies to already imported remotes and future imports with these placeholder labels. Workshop storage/export labels unchanged. Includes v0.6.5 seamless switching. Other unknown glyphs remain placeholders. JS syntax checked; build/device verification pending.
