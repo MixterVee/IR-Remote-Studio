@@ -1,0 +1,150 @@
+package com.mixtervee.irstudio;
+
+import android.app.Activity;
+import android.app.Dialog;
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.hardware.ConsumerIrManager;
+import android.os.Bundle;
+import android.view.HapticFeedbackConstants;
+import android.view.ViewGroup;
+import android.webkit.JavascriptInterface;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.Toast;
+import org.json.JSONArray;
+import org.json.JSONObject;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
+
+/** Offline graphical controller. No USB writes, cloud calls or changes to saved remotes. */
+public final class GraphicalRemoteDialog extends Dialog {
+    private final Activity host;
+    private final List<IrplusCodec.Item> items;
+    private final ConsumerIrManager emitter;
+    private final SharedPreferences preferences;
+    private final String data;
+    private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private WebView web;
+    private boolean closed, busy;
+
+    public GraphicalRemoteDialog(Activity host, IrplusCodec.Remote remote) {
+        super(host, android.R.style.Theme_Material_NoActionBar);
+        this.host = host;
+        this.items = new ArrayList<>(remote.items);
+        this.emitter = (ConsumerIrManager) host.getSystemService(Context.CONSUMER_IR_SERVICE);
+        this.preferences = host.getSharedPreferences("remote_mode", Context.MODE_PRIVATE);
+        try {
+            JSONObject obj = new JSONObject();
+            obj.put("name", remote.displayName());
+            obj.put("light", preferences.getBoolean("light", false));
+            obj.put("emitter", emitter != null && emitter.hasIrEmitter());
+            JSONArray list = new JSONArray();
+            for (int i = 0; i < items.size(); i++) {
+                IrplusCodec.Item item = items.get(i);
+                JSONObject row = new JSONObject();
+                row.put("id", i);
+                row.put("label", item.label);
+                row.put("span", item.span);
+                row.put("space", item.space);
+                row.put("learned", !item.space && !item.prontoHex.isEmpty());
+                list.put(row);
+            }
+            obj.put("items", list);
+            data = obj.toString();
+        } catch (Exception e) {
+            throw new IllegalStateException("Could not prepare graphical remote", e);
+        }
+    }
+
+    @Override protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        web = new WebView(host);
+        web.setBackgroundColor(0xff1a232e);
+        web.getSettings().setJavaScriptEnabled(true);
+        web.getSettings().setAllowFileAccess(false);
+        web.getSettings().setAllowContentAccess(false);
+        web.getSettings().setBlockNetworkLoads(true);
+        web.getSettings().setJavaScriptCanOpenWindowsAutomatically(false);
+        web.setWebViewClient(new WebViewClient() {
+            @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                return true;
+            }
+            @Override public boolean shouldOverrideUrlLoading(WebView view, String url) {
+                return true;
+            }
+        });
+        // Only the bundled, offline HTML is loaded. The bridge accepts indexes, not arbitrary IR.
+        web.addJavascriptInterface(new Bridge(), "Studio");
+        setContentView(web, new ViewGroup.LayoutParams(-1, -1));
+        if (getWindow() != null) getWindow().setLayout(-1, -1);
+        try (java.io.InputStream stream = host.getAssets().open("graphical_remote.html");
+             java.io.ByteArrayOutputStream output = new java.io.ByteArrayOutputStream()) {
+            byte[] buffer = new byte[4096];
+            int n;
+            while ((n = stream.read(buffer)) != -1) output.write(buffer, 0, n);
+            web.loadDataWithBaseURL(null, output.toString("UTF-8"), "text/html", "UTF-8", null);
+        } catch (Exception error) {
+            Toast.makeText(host, "Could not open graphical remote: " + error.getMessage(), Toast.LENGTH_LONG).show();
+            dismiss();
+        }
+    }
+
+    private void status(String message) {
+        if (!closed && web != null)
+            web.evaluateJavascript("window.studioStatus(" + JSONObject.quote(message) + ")", null);
+    }
+
+    private void send(int index) {
+        if (closed || index < 0 || index >= items.size()) return;
+        IrplusCodec.Item item = items.get(index);
+        if (item.space || item.prontoHex.isEmpty()) { status("Not learned"); return; }
+        if (busy) { status("IR busy — try again"); return; }
+        if (emitter == null || !emitter.hasIrEmitter()) { status("Built-in IR unavailable"); return; }
+        final IrplusCodec.Signal signal;
+        try { signal = IrplusCodec.decodePronto(item.prontoHex); }
+        catch (RuntimeException e) { status("Invalid signal: " + e.getMessage()); return; }
+        busy = true;
+        web.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+        status("Sending " + item.label + "…");
+        try {
+            worker.execute(() -> {
+                String result;
+                try {
+                    emitter.transmit(signal.carrierHz, signal.microseconds);
+                    result = "Sent: " + item.label;
+                } catch (RuntimeException error) {
+                    result = "IR failed: " + error.getMessage();
+                }
+                final String message = result;
+                host.runOnUiThread(() -> { busy = false; status(message); });
+            });
+        } catch (RejectedExecutionException ignored) { busy = false; }
+    }
+
+    public final class Bridge {
+        @JavascriptInterface public String data() { return data; }
+        @JavascriptInterface public void press(int id) { host.runOnUiThread(() -> send(id)); }
+        @JavascriptInterface public void theme(boolean light) {
+            preferences.edit().putBoolean("light", light).apply();
+        }
+        @JavascriptInterface public void close() { host.runOnUiThread(() -> dismiss()); }
+    }
+
+    @Override protected void onStop() {
+        closed = true;
+        worker.shutdownNow();
+        if (web != null) {
+            web.removeJavascriptInterface("Studio");
+            web.stopLoading();
+            if (web.getParent() instanceof ViewGroup) ((ViewGroup) web.getParent()).removeView(web);
+            web.destroy();
+            web = null;
+        }
+        super.onStop();
+    }
+}

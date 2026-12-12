@@ -16,7 +16,7 @@
     <uses-feature android:name="android.hardware.usb.host" android:required="false"/>
     <application
         android:allowBackup="true"
-        android:label="IR Studio v0.5.5 Preview"
+        android:label="IR Studio v0.5.6 Preview"
         android:icon="@drawable/ir_remote_studio"
         android:roundIcon="@drawable/ir_remote_studio"
         android:theme="@style/IRStudioTheme"

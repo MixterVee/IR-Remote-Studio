@@ -334,6 +334,21 @@ public class MainActivity extends Activity {
         toolsParams.setMargins(dp(8), 0, 0, 0);
         actions.addView(tools, toolsParams);
 
+        Button remoteModeButton = actionButton("Open graphical Remote Mode", TEAL);
+        remoteModeButton.setOnClickListener(v -> {
+            IrplusCodec.Remote remote = current();
+            if (remote == null) { toast("Import or create a remote first."); return; }
+            if (ocrustarLearning || u1TargetRemote != null) {
+                toast("Finish or cancel active learning before opening Remote Mode.");
+                return;
+            }
+            new GraphicalRemoteDialog(this, remote).show();
+        });
+        LinearLayout.LayoutParams remoteModeParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(50));
+        remoteModeParams.setMargins(0, dp(8), 0, 0);
+        root.addView(remoteModeButton, remoteModeParams);
+
         // Latest capture/connection status has a compact two-line preview.
         // Tap it for the FULL details; no fixed footer obscures remote buttons.
         status = text("", 12, MUTED, false);
