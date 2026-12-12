@@ -56,6 +56,8 @@ public class MainActivity extends Activity {
     private static final int RESTORE_LIBRARY = 1004;
     private static final int EXPORT_U1_BACKUP = 1005;
     private static final int IMPORT_U1_BACKUP = 1006;
+    private static final int EXPORT_STYLED = 1008;
+    private static final int IMPORT_STYLED = 1009;
     private static final int BLE_PERMISSION_REQUEST = 2001;
     private static final int DARK = Color.rgb(9, 18, 34);
     private static final int SURFACE = Color.rgb(24, 40, 64);
@@ -467,7 +469,8 @@ public class MainActivity extends Activity {
                 "Full library backup / restore",
                 "Harmony USB diagnostics",
                 "About / Version",
-                "Remote Library (online database)"
+                "Remote Library (online database)",
+                "Import styled IRRS remote"
         };
         new AlertDialog.Builder(this)
                 .setTitle("Tools & Settings")
@@ -489,6 +492,7 @@ public class MainActivity extends Activity {
                         case 7: UsbHarmonyInspector.show(this); break;
                         case 8: showAbout(); break;
                         case 9: RemoteDatabase.show(this, this::importDatabaseRemote, this::transmitPreview); break;
+                        case 10: openStyledImport(); break;
                         default: break;
                     }
                 })
@@ -1773,9 +1777,134 @@ public class MainActivity extends Activity {
     private void manageRemote(IrplusCodec.Remote remote) {
         new AlertDialog.Builder(this)
                 .setTitle(remote.displayName())
-                .setItems(new String[]{"Rename remote", "Delete remote"}, (d, choice) -> {
+                .setItems(new String[]{"Rename remote", "Duplicate styled remote", "Export styled remote", "Delete remote"}, (d, choice) -> {
                     if (choice == 0) renameRemote(remote);
+                    else if (choice == 1) duplicateStyled(remote);
+                    else if (choice == 2) openStyledExport();
                     else deleteRemote(remote);
+                }).show();
+    }
+
+    private static String graphicalStyleKey(IrplusCodec.Remote remote) throws Exception {
+        byte[] digest = java.security.MessageDigest.getInstance("SHA-256").digest(
+                IrplusCodec.write(remote).getBytes(StandardCharsets.UTF_8));
+        return "style_" + android.util.Base64.encodeToString(digest,
+                android.util.Base64.NO_WRAP | android.util.Base64.URL_SAFE);
+    }
+
+    private String graphicalStyle(IrplusCodec.Remote remote) throws Exception {
+        return appearancePreferences().getString(graphicalStyleKey(remote), "");
+    }
+
+    private boolean remoteNameExists(String manufacturer, String model) {
+        for (IrplusCodec.Remote r : remotes)
+            if (r.manufacturer.equalsIgnoreCase(manufacturer) && r.model.equalsIgnoreCase(model)) return true;
+        return false;
+    }
+
+    private IrplusCodec.Remote uniqueRemoteCopy(IrplusCodec.Remote source, boolean forceCopy) {
+        String model = source.model;
+        String candidate = model;
+        if (forceCopy || remoteNameExists(source.manufacturer, candidate)) {
+            String stem = model.isEmpty() ? "Remote" : model;
+            if (stem.length() > 45) stem = stem.substring(0, 45);
+            candidate = stem + " (copy)";
+            for (int n=2; remoteNameExists(source.manufacturer, candidate); n++)
+                candidate = stem + " (copy " + n + ")";
+        }
+        IrplusCodec.Remote copy = new IrplusCodec.Remote(source.manufacturer, candidate);
+        copy.items.addAll(source.items);
+        return copy;
+    }
+
+    private void addStyledRemote(IrplusCodec.Remote source, String style, boolean forceCopy) throws Exception {
+        if (remotes.size() >= 100) throw new IllegalArgumentException("Library is full (100 remotes).");
+        if (!style.isEmpty()) {
+            if (style.length() > 150000) throw new IllegalArgumentException("Style is too large.");
+            new JSONObject(style);
+        }
+        IrplusCodec.Remote copy = uniqueRemoteCopy(source, forceCopy);
+        String key = graphicalStyleKey(copy);
+        android.content.SharedPreferences prefs = appearancePreferences();
+        String previous = prefs.getString(key, null);
+        int selectedBefore = selectedDevice;
+        remotes.add(copy);
+        boolean saved = false;
+        try {
+            if (libraryJson().getBytes(StandardCharsets.UTF_8).length > 2_000_000)
+                throw new IllegalArgumentException("Combined library exceeds 2 MB.");
+            android.content.SharedPreferences.Editor edit = prefs.edit();
+            if (style.isEmpty()) edit.remove(key); else edit.putString(key, style);
+            if (!edit.commit()) throw new IllegalStateException("Could not save appearance.");
+            saveRemotes(); saved = true;
+            selectedDevice = remotes.size() - 1;
+            refreshDevices();
+            setStatus("Added " + copy.displayName() + " with its styled layout.");
+        } catch (Exception error) {
+            remotes.remove(copy); selectedDevice = selectedBefore;
+            android.content.SharedPreferences.Editor restore = prefs.edit();
+            if (previous == null) restore.remove(key); else restore.putString(key, previous);
+            restore.commit();
+            if (saved) saveRemotes();
+            refreshDevices();
+            throw error;
+        }
+    }
+
+    private void duplicateStyled(IrplusCodec.Remote remote) {
+        try { addStyledRemote(remote, graphicalStyle(remote), true); }
+        catch (Exception e) { toast("Duplicate failed: " + e.getMessage()); }
+    }
+
+    private void openStyledExport() {
+        if (current() == null) { toast("Select a remote first."); return; }
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.setType("application/json");
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.putExtra(Intent.EXTRA_TITLE, "IRRS-" + current().displayName().replaceAll("[^a-zA-Z0-9._-]", "_") + ".irrs.json");
+        startActivityForResult(intent, EXPORT_STYLED);
+    }
+
+    private void openStyledImport() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.setType("*/*");
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        startActivityForResult(intent, IMPORT_STYLED);
+    }
+
+    private void exportStyled(Uri uri) throws Exception {
+        IrplusCodec.Remote remote = current();
+        if (remote == null) throw new IllegalStateException("No remote selected.");
+        JSONObject record = new JSONObject();
+        record.put("format", "IRRS-styled-remote-v1");
+        record.put("remote", new JSONArray(libraryJson(java.util.Collections.singletonList(remote))).getJSONObject(0));
+        record.put("style", graphicalStyle(remote));
+        try (OutputStream output = getContentResolver().openOutputStream(uri)) {
+            if (output == null) throw new IllegalStateException("Cannot write destination.");
+            output.write(record.toString().getBytes(StandardCharsets.UTF_8));
+        }
+        setStatus("Styled remote exported. External icon packs must be installed on the receiving phone.");
+    }
+
+    private void importStyled(Uri uri) throws Exception {
+        final JSONObject record;
+        try (InputStream input = getContentResolver().openInputStream(uri)) {
+            if (input == null) throw new IllegalStateException("Cannot open styled remote.");
+            record = new JSONObject(new String(readBackupEntry(input, 3_000_000), StandardCharsets.UTF_8));
+        }
+        if (!"IRRS-styled-remote-v1".equals(record.optString("format")))
+            throw new IllegalArgumentException("Not an IRRS styled remote file.");
+        final IrplusCodec.Remote source = parseLibraryJson(new JSONArray().put(record.getJSONObject("remote")).toString()).get(0);
+        final String style = record.getString("style");
+        if (!style.isEmpty()) {
+            if (style.length() > 150000) throw new IllegalArgumentException("Style is too large.");
+            new JSONObject(style);
+        }
+        new AlertDialog.Builder(this).setTitle("Import styled remote?")
+                .setMessage("Add " + source.displayName() + " to this library? Existing remotes will not be replaced. A copy name is used if needed.")
+                .setNegativeButton("Cancel", null).setPositiveButton("Import", (d,w) -> {
+                    try { addStyledRemote(source, style, false); }
+                    catch (Exception e) { toast("Styled import failed: " + e.getMessage()); }
                 }).show();
     }
 
@@ -2373,6 +2502,9 @@ public class MainActivity extends Activity {
             } catch (Exception failure) {
                 toast("U1 backup export failed: " + failure.getMessage());
             }
+        } else if (requestCode == EXPORT_STYLED || requestCode == IMPORT_STYLED) {
+            try { if (requestCode == EXPORT_STYLED) exportStyled(uri); else importStyled(uri); }
+            catch (Exception error) { toast("Styled remote transfer failed: " + error.getMessage()); }
         } else if (requestCode == BACKUP_LIBRARY) {
             try (OutputStream output = getContentResolver().openOutputStream(uri)) {
                 if (output == null) throw new IllegalStateException("Cannot open backup destination.");
@@ -2434,9 +2566,11 @@ public class MainActivity extends Activity {
         return out.toByteArray();
     }
 
-    private String libraryJson() throws Exception {
+    private String libraryJson() throws Exception { return libraryJson(remotes); }
+
+    private String libraryJson(List<IrplusCodec.Remote> source) throws Exception {
         JSONArray array = new JSONArray();
-        for (IrplusCodec.Remote r : remotes) {
+        for (IrplusCodec.Remote r : source) {
             JSONObject entry = new JSONObject();
             entry.put("manufacturer", r.manufacturer);
             entry.put("model", r.model);
