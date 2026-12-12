@@ -1,0 +1,2 @@
+# v0.5.9 — fullscreen pagination refinement
+Reported: spacious Xflyee layout displayed More despite apparent available bottom space. The v0.5.8 pager reserved height even when hidden. Measure complete layout without navigation first, then reserve More/Back only if necessary. No reduction in selected button sizes, gaps or shadows. Keep whole rows, d-pad and rocker groups intact. JavaScript syntax and simulated-height regression cases checked; physical viewport measurement still needs testing. Same application ID and signing configuration, no IR transport changes.
