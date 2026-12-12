@@ -35,7 +35,7 @@ public final class GraphicalRemoteDialog extends Dialog {
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final ExecutorService inspectionWorker = Executors.newSingleThreadExecutor();
     private WebView web;
-    private boolean closed, busy, dedicated;
+    private boolean closed, busy, dedicated, usbTransmit;
     private int selectedRemote;
     private final int remoteCount;
     private final RemoteSwitch remoteSwitch;
@@ -79,6 +79,7 @@ public final class GraphicalRemoteDialog extends Dialog {
             obj.put("revision", nextRevision);
             obj.put("appAppearance", preferences.getString("app_appearance_v1", "graphite"));
             obj.put("emitter", emitter != null && emitter.hasIrEmitter());
+            obj.put("usbTransmit",usbTransmit);
             JSONArray list = new JSONArray();
             for (int i = 0; i < nextItems.size(); i++) {
                 IrplusCodec.Item item = nextItems.get(i);
@@ -238,6 +239,7 @@ public final class GraphicalRemoteDialog extends Dialog {
     @Override public void onWindowFocusChanged(boolean focus) {
         super.onWindowFocusChanged(focus);
         if (focus && dedicated && !closed) applyDedicated(true);
+        if(focus&&!closed)publishTransmitter();
     }
 
     @Override public void onBackPressed() {
@@ -251,29 +253,67 @@ public final class GraphicalRemoteDialog extends Dialog {
             web.evaluateJavascript("window.studioStatus(" + JSONObject.quote(message) + ")", null);
     }
 
+    private android.hardware.usb.UsbManager usbManager(){
+        return (android.hardware.usb.UsbManager)host.getSystemService(Context.USB_SERVICE);
+    }
+    private void publishTransmitter(){
+        if(closed||web==null)return;
+        web.evaluateJavascript("if(window.studioTransmitter)window.studioTransmitter("+usbTransmit+")",null);
+    }
+    private void chooseTransmitter(){
+        if(closed||busy)return;
+        android.hardware.usb.UsbManager manager=usbManager();
+        android.hardware.usb.UsbDevice dongle=OcrustarUsbLearner.findD552(manager);
+        String usbLabel="Ocrustar USB-C (experimental)"+(dongle==null?" — not connected":manager.hasPermission(dongle)?" — connected":" — permission needed");
+        new android.app.AlertDialog.Builder(host).setTitle("IR transmitter")
+            .setSingleChoiceItems(new String[]{"Phone built-in IR",usbLabel},usbTransmit?1:0,(dialog,which)->{
+                dialog.dismiss();
+                usbTransmit=which==1;
+                publishTransmitter();
+                if(usbTransmit){
+                    if(dongle==null)status("USB unavailable — insert Ocrustar 045C:0132");
+                    else if(!manager.hasPermission(dongle)){OcrustarUsbLearner.requestPermission(host,manager,dongle);status("USB permission required — grant, then tap a command");}
+                    else status("USB selected — tap a command to test");
+                }else status("Phone IR selected");
+            }).setNegativeButton("Cancel",null).show();
+    }
+
     private void send(int index, boolean haptic) {
         if (closed || index < 0 || index >= items.size()) return;
         IrplusCodec.Item item = items.get(index);
         if (item.space || item.prontoHex.isEmpty()) { status("Not learned"); return; }
         if (busy) { status("IR busy — try again"); return; }
-        if (emitter == null || !emitter.hasIrEmitter()) { status("Built-in IR unavailable"); return; }
+        final boolean useUsb=usbTransmit;
+        final android.hardware.usb.UsbManager manager=useUsb?usbManager():null;
+        final android.hardware.usb.UsbDevice dongle=useUsb?OcrustarUsbLearner.findD552(manager):null;
+        if(useUsb){
+            if(dongle==null){status("USB unavailable — insert Ocrustar 045C:0132");return;}
+            if(!manager.hasPermission(dongle)){OcrustarUsbLearner.requestPermission(host,manager,dongle);status("USB permission required — grant, then tap again");return;}
+        }else if (emitter == null || !emitter.hasIrEmitter()) { status("Built-in IR unavailable"); return; }
         final IrplusCodec.Signal signal;
         try { signal = IrplusCodec.decodePronto(item.prontoHex); }
         catch (RuntimeException e) { status("Invalid signal: " + e.getMessage()); return; }
         busy = true;
         if (haptic) web.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
-        status("Sending " + item.label + "…");
+        status((useUsb?"USB sending ":"Sending ") + item.label + "…");
         try {
             worker.execute(() -> {
                 String result;
                 try {
-                    emitter.transmit(signal.carrierHz, signal.microseconds);
-                    result = "Sent: " + item.label;
+                    if(useUsb)result=OcrustarUsbLearner.transmitD552(manager,dongle,signal);
+                    else {emitter.transmit(signal.carrierHz, signal.microseconds);result = "Sent: " + item.label;}
                 } catch (RuntimeException error) {
                     result = "IR failed: " + error.getMessage();
                 }
                 final String message = result;
-                host.runOnUiThread(() -> { busy = false; status(message); });
+                host.runOnUiThread(() -> {
+                    busy=false;if(closed)return;
+                    if(useUsb&&message.startsWith("IR failed:")){
+                        status("USB transmission failed");
+                        new android.app.AlertDialog.Builder(host).setTitle("Ocrustar transmission diagnostic")
+                                .setMessage(message).setPositiveButton("OK",null).show();
+                    }else status(message);
+                });
             });
         } catch (RejectedExecutionException ignored) { busy = false; }
     }
@@ -288,6 +328,7 @@ public final class GraphicalRemoteDialog extends Dialog {
         @JavascriptInterface public String packPage(String pkg, String query, int offset) { return iconPacks.page(pkg, query, offset); }
         @JavascriptInterface public String packImage(String reference) { return iconPacks.image(reference); }
         @JavascriptInterface public String data() { return data; }
+        @JavascriptInterface public void chooseTransmitter(){host.runOnUiThread(()->GraphicalRemoteDialog.this.chooseTransmitter());}
         @JavascriptInterface public void scanDuplicates(int generation) {
             host.runOnUiThread(() -> {
                 if (closed || generation != revision || web == null) return;

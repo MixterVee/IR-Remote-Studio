@@ -66,6 +66,58 @@ public final class OcrustarUsbLearner {
         manager.requestPermission(device, pending);
     }
 
+    /** First transmit preview is deliberately limited to the field-tested R9 family. */
+    public static UsbDevice findD552(UsbManager manager) {
+        if(manager==null)return null;
+        for(UsbDevice device:manager.getDeviceList().values())
+            if(device.getVendorId()==0x045c && device.getProductId()==0x0132)return device;
+        return null;
+    }
+    public static synchronized String transmitD552(UsbManager manager, UsbDevice device, IrplusCodec.Signal signal) {
+        if(manager==null||device==null||device.getVendorId()!=0x045c||device.getProductId()!=0x0132)
+            throw new IllegalArgumentException("Ocrustar 045C:0132 not connected.");
+        if(!manager.hasPermission(device))throw new IllegalStateException("USB permission required.");
+        java.util.List<byte[]> frames=OcrustarTransmitCodec.frames(signal.carrierHz,signal.microseconds);
+        Port port=bulkPort(device);
+        if(port==null)throw new IllegalStateException("Expected USB bulk endpoints 02/82 not found.");
+        UsbDeviceConnection connection=manager.openDevice(device);
+        if(connection==null)throw new IllegalStateException("Cannot open dongle. Close the official Ocrustar app.");
+        UsbTrace trace=new UsbTrace();OcrustarUsbReadPump receiver=null;boolean claimed=false;
+        try{
+            claimed=connection.claimInterface(port.usbInterface,true);
+            if(!claimed)throw new IllegalStateException("USB interface busy.");
+            receiver=new OcrustarUsbReadPump((buffer,timeout)->connection.bulkTransfer(port.in,buffer,buffer.length,timeout),(count,buffer)->trace.read(trace.phase,count,buffer));
+            receiver.start();SystemClock.sleep(80);receiver.discardPending();
+            Handshake identity=handshake(connection,port,device.getProductId(),trace,receiver);
+            if(!"D552".equals(identity.model))throw new IllegalStateException("D552 model identity required; got "+identity.model+". No IR data sent.");
+            if(identity.acknowledged)trace.log(readPostAuthVersion(receiver,trace));
+            receiver.discardPending();trace.setPhase(3);
+            if(Thread.currentThread().isInterrupted())throw new IllegalStateException("Transmission canceled before write.");
+            int bytes=0;
+            for(int i=0;i<frames.size();i++){
+                byte[] frame=frames.get(i);
+                int sent=connection.bulkTransfer(port.out,frame,frame.length,1000);
+                trace.log("TX frame "+(i+1)+"/"+frames.size()+": "+sent+"/"+frame.length+" bytes");
+                if(sent!=frame.length)throw new IllegalStateException("USB transmit frame "+(i+1)+" incomplete. No retry.");
+                bytes+=sent;if(i+1<frames.size())SystemClock.sleep(2);
+            }
+            long duration=0;for(int micros:signal.microseconds)duration+=micros;
+            long deadline=SystemClock.elapsedRealtime()+Math.max(450,duration/1000+150);
+            boolean ack=false;
+            while(SystemClock.elapsedRealtime()<deadline){
+                byte[] packet=receiver.poll((int)Math.max(1,Math.min(100,deadline-SystemClock.elapsedRealtime())));
+                if(packet!=null&&packet.length==4&&startsWith(packet,(byte)0xff))ack=true;
+            }
+            return "USB write complete · "+frames.size()+" frame(s), "+bytes+" bytes · "+(ack?"dongle ACK received":"no ACK observed")+" — check target";
+        }catch(RuntimeException error){
+            throw new IllegalStateException(error.getMessage()+"\n\nUSB TRANSACTION TRACE\n"+trace.report(),error);
+        }finally{
+            if(receiver!=null)receiver.stopAndJoin();
+            if(claimed)try{connection.releaseInterface(port.usbInterface);}catch(RuntimeException ignored){}
+            connection.close();
+        }
+    }
+
     private static final class Port {
         final UsbInterface usbInterface;
         final UsbEndpoint in;
@@ -332,7 +384,7 @@ public final class OcrustarUsbLearner {
      * Call on a worker thread only. Always sends STOP_LEARN in finally when
      * START_LEARN was successfully written, even after signal errors/timeouts.
      */
-    public static String learn(UsbManager manager, UsbDevice device,
+    public static synchronized String learn(UsbManager manager, UsbDevice device,
                                Progress progress) {
         if (manager == null || device == null
                 || !OcrustarUsbProtocol.isCandidate(
