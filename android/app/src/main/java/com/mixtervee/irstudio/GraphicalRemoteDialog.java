@@ -28,6 +28,7 @@ public final class GraphicalRemoteDialog extends Dialog {
     private final ConsumerIrManager emitter;
     private final SharedPreferences preferences;
     private final String data;
+    private final String styleKey;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private WebView web;
     private boolean closed, busy;
@@ -40,7 +41,17 @@ public final class GraphicalRemoteDialog extends Dialog {
         this.preferences = host.getSharedPreferences("remote_mode", Context.MODE_PRIVATE);
         try {
             JSONObject obj = new JSONObject();
-            obj.put("name", remote.displayName());
+            String manufacturer = remote.manufacturer.trim();
+            String model = remote.model.trim();
+            String name = remote.displayName();
+            if (!model.isEmpty() && manufacturer.toLowerCase(java.util.Locale.ROOT)
+                    .endsWith(" " + model.toLowerCase(java.util.Locale.ROOT))) name = manufacturer;
+            obj.put("name", name);
+            byte[] digest = java.security.MessageDigest.getInstance("SHA-256").digest(
+                    IrplusCodec.write(remote).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            styleKey = "style_" + android.util.Base64.encodeToString(digest,
+                    android.util.Base64.NO_WRAP | android.util.Base64.URL_SAFE);
+            obj.put("style", preferences.getString(styleKey, ""));
             obj.put("light", preferences.getBoolean("light", false));
             obj.put("emitter", emitter != null && emitter.hasIrEmitter());
             JSONArray list = new JSONArray();
@@ -99,7 +110,7 @@ public final class GraphicalRemoteDialog extends Dialog {
             web.evaluateJavascript("window.studioStatus(" + JSONObject.quote(message) + ")", null);
     }
 
-    private void send(int index) {
+    private void send(int index, boolean haptic) {
         if (closed || index < 0 || index >= items.size()) return;
         IrplusCodec.Item item = items.get(index);
         if (item.space || item.prontoHex.isEmpty()) { status("Not learned"); return; }
@@ -109,7 +120,7 @@ public final class GraphicalRemoteDialog extends Dialog {
         try { signal = IrplusCodec.decodePronto(item.prontoHex); }
         catch (RuntimeException e) { status("Invalid signal: " + e.getMessage()); return; }
         busy = true;
-        web.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+        if (haptic) web.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
         status("Sending " + item.label + "…");
         try {
             worker.execute(() -> {
@@ -128,7 +139,12 @@ public final class GraphicalRemoteDialog extends Dialog {
 
     public final class Bridge {
         @JavascriptInterface public String data() { return data; }
-        @JavascriptInterface public void press(int id) { host.runOnUiThread(() -> send(id)); }
+        @JavascriptInterface public void press(int id, boolean haptic) { host.runOnUiThread(() -> send(id, haptic)); }
+        @JavascriptInterface public void saveStyle(String json) {
+            if (json == null || json.length() > 150000) return;
+            try { new JSONObject(json); preferences.edit().putString(styleKey, json).apply(); }
+            catch (Exception ignored) { }
+        }
         @JavascriptInterface public void theme(boolean light) {
             preferences.edit().putBoolean("light", light).apply();
         }

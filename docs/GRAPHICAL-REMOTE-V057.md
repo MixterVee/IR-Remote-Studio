@@ -1,0 +1,4 @@
+# Graphical Remote Mode 0.5.7 preview
+Uses the same application ID and reusable signing key as v0.5.6 to preserve its library on update. Older v0.5.4 and v0.5.5 packages are untouched.
+Four themes, compact/standard/spacious spacing, flat/raised/deep shadows, optional haptics, per-key shapes, colors, sizes and icons. Editing never sends IR. The Xflyee-style grouped layout is selected only when all 17 labels match uniquely; original order is always available. TV directional pad and rocker grouping preserved, use Original layout for individual style controls on those keys. No USB changes.
+Style preferences are local and keyed by remote exported content digest: changes to name, selected waveform or layout may start a new appearance profile. Identical remotes share a profile; graphical preferences not included in .irplus or workshop backup yet. No freeform drag editor. Android build and physical regression testing required.
