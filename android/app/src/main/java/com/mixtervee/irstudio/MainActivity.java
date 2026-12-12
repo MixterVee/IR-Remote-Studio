@@ -1989,14 +1989,14 @@ public class MainActivity extends Activity {
         new AlertDialog.Builder(this)
                 .setTitle("IR library backup")
                 .setMessage("Save every remote, button, layout width and captured "
-                        + "sample as a JSON backup before upgrading or uninstalling. "
-                        + "Unlike .irplus, this preserves full capture history.")
+                        + "sample and graphical appearance as a ZIP backup. "
+                        + "Older JSON backups are still supported. Install any external icon packs on the receiving phone.")
                 .setPositiveButton("Back up library", (d, w) -> {
                     Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
-                    intent.setType("application/json");
+                    intent.setType("application/zip");
                     intent.addCategory(Intent.CATEGORY_OPENABLE);
                     intent.putExtra(Intent.EXTRA_TITLE,
-                            "IR-Remote-Studio-Android-library.json");
+                            "IR-Remote-Studio-Android-library.zip");
                     startActivityForResult(intent, BACKUP_LIBRARY);
                 })
                 .setNeutralButton("Restore backup", (d, w) -> {
@@ -2009,12 +2009,106 @@ public class MainActivity extends Activity {
                 .show();
     }
 
-    private void restoreLibraryFromDocument(Uri uri) throws Exception {
-        final byte[] raw;
-        try (InputStream input = getContentResolver().openInputStream(uri)) {
-            if (input == null) throw new IllegalStateException("Cannot open backup file.");
-            raw = readLimited(input, 2_000_000);
+    // Material textures are procedural assets bundled with the app; the selected
+    // material, layout, text, colors and icon references are in remote_mode.
+    private static boolean portableAppearanceKey(String key) {
+        return key.matches("style_[A-Za-z0-9_-]{43}=")
+                || key.equals("picker_tiles_v1") || key.equals("app_appearance_v1")
+                || key.equals("icon_manager_v1");
+    }
+
+    private android.content.SharedPreferences appearancePreferences() {
+        return getSharedPreferences("remote_mode", MODE_PRIVATE);
+    }
+
+    private JSONObject appearanceJson() throws Exception {
+        JSONObject result = new JSONObject();
+        for (java.util.Map.Entry<String, ?> e : appearancePreferences().getAll().entrySet()) {
+            if (portableAppearanceKey(e.getKey()) && e.getValue() instanceof String)
+                result.put(e.getKey(), e.getValue());
         }
+        return result;
+    }
+
+    private static JSONObject validatedAppearance(String raw) throws Exception {
+        JSONObject obj = new JSONObject(raw);
+        java.util.Iterator<String> keys = obj.keys();
+        while (keys.hasNext()) {
+            String key = keys.next();
+            Object value = obj.get(key);
+            if (!portableAppearanceKey(key) || !(value instanceof String))
+                throw new IllegalArgumentException("Invalid appearance entry.");
+            String text = (String) value;
+            if (text.length() > 150000) throw new IllegalArgumentException("Appearance entry too large.");
+            if (key.equals("app_appearance_v1")) {
+                if (!text.matches("[a-z-]{1,40}")) throw new IllegalArgumentException("Invalid app finish.");
+            } else new JSONObject(text);
+        }
+        return obj;
+    }
+
+    private void applyAppearance(JSONObject obj) throws Exception {
+        android.content.SharedPreferences prefs = appearancePreferences();
+        android.content.SharedPreferences.Editor edit = prefs.edit();
+        for (String key : prefs.getAll().keySet())
+            if (portableAppearanceKey(key)) edit.remove(key);
+        java.util.Iterator<String> keys = obj.keys();
+        while (keys.hasNext()) {
+            String key = keys.next();
+            edit.putString(key, obj.getString(key));
+        }
+        if (!edit.commit()) throw new IllegalStateException("Could not save appearance settings.");
+    }
+
+    private void writeLibraryZip(OutputStream output) throws Exception {
+        byte[] library = libraryJson().getBytes(StandardCharsets.UTF_8);
+        byte[] appearance = appearanceJson().toString().getBytes(StandardCharsets.UTF_8);
+        if (library.length > 2000000 || appearance.length > 20000000)
+            throw new IllegalArgumentException("Library or appearance exceeds backup size limit.");
+        try (java.util.zip.ZipOutputStream zip = new java.util.zip.ZipOutputStream(output)) {
+            zip.putNextEntry(new java.util.zip.ZipEntry("library.json"));
+            zip.write(library); zip.closeEntry();
+            zip.putNextEntry(new java.util.zip.ZipEntry("appearance.json"));
+            zip.write(appearance); zip.closeEntry();
+        }
+    }
+
+    private static byte[] readBackupEntry(InputStream input, int max) throws Exception {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] buf = new byte[8192]; int n;
+        while ((n = input.read(buf)) != -1) {
+            if (n > max - out.size()) throw new IllegalArgumentException("Backup entry too large.");
+            out.write(buf, 0, n);
+        }
+        return out.toByteArray();
+    }
+
+    private void restoreLibraryFromDocument(Uri uri) throws Exception {
+        byte[] raw = null;
+        JSONObject restoredAppearance = null;
+        try (InputStream source = getContentResolver().openInputStream(uri)) {
+            if (source == null) throw new IllegalStateException("Cannot open backup file.");
+            java.io.BufferedInputStream input = new java.io.BufferedInputStream(source);
+            input.mark(4);
+            int first = input.read(), second = input.read();
+            input.reset();
+            if (first == 'P' && second == 'K') {
+                try (java.util.zip.ZipInputStream zip = new java.util.zip.ZipInputStream(input)) {
+                    java.util.zip.ZipEntry entry;
+                    while ((entry = zip.getNextEntry()) != null) {
+                        if (entry.getName().equals("library.json") && raw == null)
+                            raw = readBackupEntry(zip, 2_000_000);
+                        else if (entry.getName().equals("appearance.json") && restoredAppearance == null)
+                            restoredAppearance = validatedAppearance(new String(readBackupEntry(zip, 20_000_000), StandardCharsets.UTF_8));
+                        else throw new IllegalArgumentException("Unexpected or duplicate backup entry.");
+                        zip.closeEntry();
+                    }
+                }
+                if (raw == null || restoredAppearance == null)
+                    throw new IllegalArgumentException("Incomplete library ZIP.");
+            } else raw = readLimited(input, 2_000_000);
+        }
+        final JSONObject incomingAppearance = restoredAppearance;
         final List<IrplusCodec.Remote> incoming = parseLibraryJson(
                 new String(raw, StandardCharsets.UTF_8));
         new AlertDialog.Builder(this)
@@ -2026,7 +2120,13 @@ public class MainActivity extends Activity {
                 .setPositiveButton("Restore", (d, w) -> {
                     List<IrplusCodec.Remote> old = new ArrayList<>(remotes);
                     int previousSelected = selectedDevice;
+                    JSONObject oldAppearance = null;
+                    boolean changed = false;
                     try {
+                        oldAppearance = appearanceJson();
+                        try (OutputStream recovery = new FileOutputStream(new File(getFilesDir(), "library-before-restore.zip"))) {
+                            writeLibraryZip(recovery);
+                        }
                         File currentFile = new File(getFilesDir(), "remotes.json");
                         if (currentFile.exists()) {
                             File backup = new File(getFilesDir(),
@@ -2041,17 +2141,25 @@ public class MainActivity extends Activity {
                                 output.flush();
                             }
                         }
+                        changed = true;
                         remotes.clear();
                         remotes.addAll(incoming);
                         selectedDevice = 0;
                         saveRemotes();
+                        if (incomingAppearance != null) applyAppearance(incomingAppearance);
                         refreshDevices();
                         setStatus("Restored " + incoming.size()
-                                + " remote(s) and all capture samples.");
+                                + " remote(s), capture samples" + (incomingAppearance != null ? " and appearance." : "."));
                     } catch (Exception error) {
                         remotes.clear();
                         remotes.addAll(old);
                         selectedDevice = previousSelected;
+                        if (changed) {
+                            try { saveRemotes(); if (oldAppearance != null) applyAppearance(oldAppearance); }
+                            catch (Exception rollback) {
+                                toast("Recovery ZIP saved; rollback could not be completed: " + rollback.getMessage());
+                            }
+                        }
                         refreshDevices();
                         toast("Restore failed; previous library retained: "
                                 + error.getMessage());
@@ -2268,9 +2376,8 @@ public class MainActivity extends Activity {
         } else if (requestCode == BACKUP_LIBRARY) {
             try (OutputStream output = getContentResolver().openOutputStream(uri)) {
                 if (output == null) throw new IllegalStateException("Cannot open backup destination.");
-                output.write(libraryJson().getBytes(StandardCharsets.UTF_8));
-                output.flush();
-                setStatus("Full Android library backup saved, including capture history.");
+                writeLibraryZip(output);
+                setStatus("Full Android library ZIP saved, including capture history and graphical appearance.");
             } catch (Exception error) {
                 setStatus("Library backup failed: " + error.getMessage());
                 toast("Backup failed: " + error.getMessage());
