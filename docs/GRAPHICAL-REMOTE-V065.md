@@ -1,0 +1,2 @@
+# v0.6.5
+Retain the same dialog and WebView across remote switching, remount controls in a single JS task, reject stale command/style events with generation checks. Preserve fullscreen and update Workshop selection behind the window. No icon mapping or USB changes. JavaScript syntax validated; device testing pending.

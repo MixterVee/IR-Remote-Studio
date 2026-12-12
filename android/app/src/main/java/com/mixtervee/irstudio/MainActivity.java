@@ -230,13 +230,14 @@ public class MainActivity extends Activity {
     private void switchGraphicalRemote(int target, boolean fullscreen) {
         if (target < 0 || target >= remotes.size() || target == selectedDevice
                 || activeRemoteDialog == null || isFinishing() || isDestroyed()) return;
-        GraphicalRemoteDialog previous = activeRemoteDialog;
-        activeRemoteDialog = null;
-        previous.dismiss();
         selectedDevice = target;
+        IrplusCodec.Remote remote = remotes.get(target);
+        getPreferences(MODE_PRIVATE).edit()
+                .putInt("last_remote_index", target)
+                .putString("last_remote_manufacturer", remote.manufacturer)
+                .putString("last_remote_model", remote.model).apply();
         deviceSpinner.setSelection(target);
         renderRemote();
-        openGraphicalRemote(fullscreen);
     }
 
     private int dp(float value) {

@@ -24,15 +24,17 @@ import java.util.concurrent.RejectedExecutionException;
 /** Offline graphical controller. No USB writes, cloud calls or changes to saved remotes. */
 public final class GraphicalRemoteDialog extends Dialog {
     private final Activity host;
-    private final List<IrplusCodec.Item> items;
+    private List<IrplusCodec.Item> items;
+    private final List<IrplusCodec.Remote> library;
+    private int revision;
     private final ConsumerIrManager emitter;
     private final SharedPreferences preferences;
-    private final String data;
-    private final String styleKey;
+    private volatile String data;
+    private String styleKey;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private WebView web;
     private boolean closed, busy, dedicated;
-    private final int selectedRemote;
+    private int selectedRemote;
     private final int remoteCount;
     private final RemoteSwitch remoteSwitch;
 
@@ -45,12 +47,18 @@ public final class GraphicalRemoteDialog extends Dialog {
                                  RemoteSwitch remoteSwitch) {
         super(host, android.R.style.Theme_Material_NoActionBar);
         this.host = host;
-        this.selectedRemote = selectedRemote;
+        this.library = new ArrayList<>(library);
         this.remoteCount = library.size();
         this.remoteSwitch = remoteSwitch;
-        this.items = new ArrayList<>(remote.items);
         this.emitter = (ConsumerIrManager) host.getSystemService(Context.CONSUMER_IR_SERVICE);
         this.preferences = host.getSharedPreferences("remote_mode", Context.MODE_PRIVATE);
+        prepareRemote(selectedRemote, forceFullscreen || preferences.getBoolean("dedicated", true));
+    }
+
+    private void prepareRemote(int index, boolean fullscreen) {
+        IrplusCodec.Remote remote = library.get(index);
+        List<IrplusCodec.Item> nextItems = new ArrayList<>(remote.items);
+        int nextRevision = revision + 1;
         try {
             JSONObject obj = new JSONObject();
             String manufacturer = remote.manufacturer.trim();
@@ -61,15 +69,16 @@ public final class GraphicalRemoteDialog extends Dialog {
             obj.put("name", name);
             byte[] digest = java.security.MessageDigest.getInstance("SHA-256").digest(
                     IrplusCodec.write(remote).getBytes(java.nio.charset.StandardCharsets.UTF_8));
-            styleKey = "style_" + android.util.Base64.encodeToString(digest,
+            String nextStyleKey = "style_" + android.util.Base64.encodeToString(digest,
                     android.util.Base64.NO_WRAP | android.util.Base64.URL_SAFE);
-            obj.put("style", preferences.getString(styleKey, ""));
-            obj.put("dedicated", forceFullscreen || preferences.getBoolean("dedicated", true));
+            obj.put("style", preferences.getString(nextStyleKey, ""));
+            obj.put("dedicated", fullscreen);
+            obj.put("revision", nextRevision);
             obj.put("light", preferences.getBoolean("light", false));
             obj.put("emitter", emitter != null && emitter.hasIrEmitter());
             JSONArray list = new JSONArray();
-            for (int i = 0; i < items.size(); i++) {
-                IrplusCodec.Item item = items.get(i);
+            for (int i = 0; i < nextItems.size(); i++) {
+                IrplusCodec.Item item = nextItems.get(i);
                 JSONObject row = new JSONObject();
                 row.put("id", i);
                 row.put("label", item.label);
@@ -79,7 +88,7 @@ public final class GraphicalRemoteDialog extends Dialog {
                 list.put(row);
             }
             obj.put("items", list);
-            obj.put("selectedRemote", selectedRemote);
+            obj.put("selectedRemote", index);
             obj.put("pickerPrefs", preferences.getString("picker_tiles_v1", "{}"));
             JSONArray remotes = new JSONArray();
             for (int i = 0; i < library.size(); i++) {
@@ -106,7 +115,12 @@ public final class GraphicalRemoteDialog extends Dialog {
                 remotes.put(info);
             }
             obj.put("remotes", remotes);
-            data = obj.toString();
+            String nextData = obj.toString();
+            items = nextItems;
+            styleKey = nextStyleKey;
+            selectedRemote = index;
+            revision = nextRevision;
+            data = nextData;
         } catch (Exception e) {
             throw new IllegalStateException("Could not prepare graphical remote", e);
         }
@@ -220,11 +234,16 @@ public final class GraphicalRemoteDialog extends Dialog {
 
     public final class Bridge {
         @JavascriptInterface public String data() { return data; }
-        @JavascriptInterface public void press(int id, boolean haptic) { host.runOnUiThread(() -> send(id, haptic)); }
-        @JavascriptInterface public void saveStyle(String json) {
+        @JavascriptInterface public void press(int id, boolean haptic, int generation) {
+            host.runOnUiThread(() -> { if (!closed && generation == revision) send(id, haptic); });
+        }
+        @JavascriptInterface public void saveStyle(String json, int generation) {
             if (json == null || json.length() > 150000) return;
-            try { new JSONObject(json); preferences.edit().putString(styleKey, json).apply(); }
-            catch (Exception ignored) { }
+            host.runOnUiThread(() -> {
+                if (closed || generation != revision) return;
+                try { new JSONObject(json); preferences.edit().putString(styleKey, json).apply(); }
+                catch (Exception ignored) { }
+            });
         }
         @JavascriptInterface public void theme(boolean light) {
             preferences.edit().putBoolean("light", light).apply();
@@ -233,7 +252,7 @@ public final class GraphicalRemoteDialog extends Dialog {
             host.runOnUiThread(() -> {
                 if (closed) return;
                 preferences.edit().putBoolean("dedicated", enabled).apply();
-                applyDedicated(enabled);
+                if (dedicated != enabled) applyDedicated(enabled);
             });
         }
         @JavascriptInterface public void savePicker(String json) {
@@ -241,14 +260,23 @@ public final class GraphicalRemoteDialog extends Dialog {
             try { new JSONObject(json); preferences.edit().putString("picker_tiles_v1", json).apply(); }
             catch (Exception ignored) { }
         }
-        @JavascriptInterface public void selectRemote(int index) {
+        @JavascriptInterface public void selectRemote(int index, int generation) {
             host.runOnUiThread(() -> {
-                if (closed || index < 0 || index >= remoteCount || index == selectedRemote) return;
+                if (closed || generation != revision || index < 0 || index >= remoteCount || index == selectedRemote) return;
                 if (busy) {
                     if (web != null) web.evaluateJavascript(
                             "window.studioPickerError('IR busy — try again')", null);
                     return;
                 }
+                try {
+                    prepareRemote(index, dedicated);
+                } catch (RuntimeException error) {
+                    if (web != null) web.evaluateJavascript("window.studioPickerError("
+                            + JSONObject.quote("Could not open remote: " + error.getMessage()) + ")", null);
+                    return;
+                }
+                if (web != null) web.evaluateJavascript("window.studioMount(JSON.parse("
+                        + JSONObject.quote(data) + "), true)", null);
                 remoteSwitch.select(index, dedicated);
             });
         }
