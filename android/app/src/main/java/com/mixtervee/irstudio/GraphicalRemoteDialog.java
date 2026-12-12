@@ -24,6 +24,7 @@ import java.util.concurrent.RejectedExecutionException;
 /** Offline graphical controller. No USB writes, cloud calls or changes to saved remotes. */
 public final class GraphicalRemoteDialog extends Dialog {
     private final Activity host;
+    private final InstalledIconPacks iconPacks;
     private List<IrplusCodec.Item> items;
     private final List<IrplusCodec.Remote> library;
     private int revision;
@@ -47,6 +48,7 @@ public final class GraphicalRemoteDialog extends Dialog {
                                  RemoteSwitch remoteSwitch) {
         super(host, android.R.style.Theme_Material_NoActionBar);
         this.host = host;
+        this.iconPacks = new InstalledIconPacks(host);
         this.library = new ArrayList<>(library);
         this.remoteCount = library.size();
         this.remoteSwitch = remoteSwitch;
@@ -233,6 +235,9 @@ public final class GraphicalRemoteDialog extends Dialog {
     }
 
     public final class Bridge {
+        @JavascriptInterface public String installedPacks() { return iconPacks.packs(); }
+        @JavascriptInterface public String packPage(String pkg, String query, int offset) { return iconPacks.page(pkg, query, offset); }
+        @JavascriptInterface public String packImage(String reference) { return iconPacks.image(reference); }
         @JavascriptInterface public String data() { return data; }
         @JavascriptInterface public void press(int id, boolean haptic, int generation) {
             host.runOnUiThread(() -> { if (!closed && generation == revision) send(id, haptic); });

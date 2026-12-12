@@ -14,9 +14,13 @@
     <!-- Keep the app installable on phones without IR, for import and editing. -->
     <uses-feature android:name="android.hardware.consumerir" android:required="false"/>
     <uses-feature android:name="android.hardware.usb.host" android:required="false"/>
+    <queries>
+        <package android:name="com.jndapp.lux.iconpack"/>
+        <package android:name="com.jndapp.line.x.iconpack"/>
+    </queries>
     <application
         android:allowBackup="true"
-        android:label="IR Studio v0.6.6 Preview"
+        android:label="IR Studio v0.6.7 Preview"
         android:icon="@drawable/ir_remote_studio"
         android:roundIcon="@drawable/ir_remote_studio"
         android:theme="@style/IRStudioTheme"
