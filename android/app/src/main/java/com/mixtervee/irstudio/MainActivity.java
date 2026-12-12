@@ -2112,7 +2112,12 @@ public class MainActivity extends Activity {
                         imported = 0;
                     }
                 }
-                String summary = "Imported: " + imported + "\nExact duplicates skipped: "
+                int needsCapture = 0;
+                if (imported > 0) for (IrplusCodec.Remote remote : batch.added)
+                    for (IrplusCodec.Item item : remote.items)
+                        if (!item.space && item.prontoHex.isEmpty()) needsCapture++;
+                String summary = "Imported: " + imported + "\nButtons needing capture: " + needsCapture
+                        + "\nExact duplicates skipped: "
                         + batch.duplicates + "\nLibrary limit skipped: " + batch.overLimit
                         + "\nFiles with errors: " + issues.size();
                 if (!issues.isEmpty()) summary += "\n\n" + android.text.TextUtils.join("\n", issues);

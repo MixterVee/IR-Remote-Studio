@@ -215,7 +215,9 @@ public final class IrplusCodec {
             if (!(n instanceof Element)) continue;
             Element el = (Element) n;
             if (!"device".equals(el.getTagName())) continue;
-            if (!"PRONTO_HEX".equals(el.getAttribute("format"))) continue;
+            String format = el.getAttribute("format");
+            if (!"PRONTO_HEX".equals(format) && !WinLircCodec.supports(format)) continue;
+            int columns = WinLircCodec.attribute(el, "columns", 12, 1, 500);
             Remote remote = new Remote(el.getAttribute("manufacturer"),
                     el.getAttribute("model"));
             NodeList children = el.getChildNodes();
@@ -225,18 +227,30 @@ public final class IrplusCodec {
                 Element b = (Element) child;
                 String tag = b.getTagName();
                 if ("space".equals(tag)) {
-                    int span = parseWidth(b.getAttribute("multiple"), 1);
+                    int span = "PRONTO_HEX".equals(format) ? parseWidth(b.getAttribute("multiple"), 1) : WinLircCodec.width(b.getAttribute("multiple"), columns, 1);
                     remote.items.add(new Item("", "", span, true));
                 } else if ("button".equals(tag)) {
                     String signal = b.getTextContent().trim();
                     if (signal.length() > 40000) {
                         throw new IllegalArgumentException("Pronto command is too long.");
                     }
-                    int span = parseWidth(b.getAttribute("span"), 6);
-                    // Reject invalid commands before importing the remote.
-                    decodePronto(signal);
-                    remote.items.add(new Item(
-                            b.getAttribute("label"), signal, span, false));
+                    boolean pronto = "PRONTO_HEX".equals(format);
+                    int span = pronto ? parseWidth(b.getAttribute("span"), 6)
+                            : WinLircCodec.width(b.getAttribute("span"), columns, 1);
+                    String label = b.getAttribute("label");
+                    if (!pronto) {
+                        label = WinLircCodec.label(label);
+                        try {
+                            signal = WinLircCodec.convert(el, b, signal);
+                        } catch (WinLircCodec.InvalidCommand error) {
+                            // Do not guess at ambiguous bit strings. Keep the
+                            // button's position, but make it non-transmitting.
+                            label += " (needs capture)";
+                            signal = "";
+                        }
+                    }
+                    if (pronto || !signal.isEmpty()) decodePronto(signal);
+                    remote.items.add(new Item(label, signal, span, false));
                 }
                 if (remote.items.size() > 500) {
                     throw new IllegalArgumentException("Too many buttons in one remote.");
@@ -248,7 +262,7 @@ public final class IrplusCodec {
             }
         }
         if (remotes.isEmpty()) {
-            throw new IllegalArgumentException("No compatible PRONTO_HEX devices found.");
+            throw new IllegalArgumentException("No compatible IR devices found. Supported: PRONTO_HEX, WINLIRC_RAW, WINLIRC_NEC1, WINLIRC_NECx1, WINLIRC_SPACEENC.");
         }
         return remotes;
     }
