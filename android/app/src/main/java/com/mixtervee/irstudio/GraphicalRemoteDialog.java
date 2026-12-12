@@ -196,11 +196,13 @@ public final class GraphicalRemoteDialog extends Dialog {
     /** Extend the remote surface behind a display cutout; give the HTML safe geometry in CSS pixels. */
     private void publishHeaderInsets(android.view.WindowInsets insets) {
         if (closed || web == null) return;
-        int top=0, left=0, right=0, cutLeft=0, cutRight=0, cutBottom=0;
+        int top=0, left=0, right=0, cutLeft=0, cutRight=0, cutBottom=0, bottom=0, gestureBottom=0;
+        boolean reversed=dedicated&&orientationOwned;
+        float density=host.getResources().getDisplayMetrics().density;
         if (dedicated && insets != null && android.os.Build.VERSION.SDK_INT >= 28) {
             android.view.DisplayCutout cutout=insets.getDisplayCutout();
             if (cutout != null) {
-                float density=host.getResources().getDisplayMetrics().density;
+                bottom=(int)Math.ceil(cutout.getSafeInsetBottom()/density);
                 top=(int)Math.ceil(cutout.getSafeInsetTop()/density);
                 left=(int)Math.ceil(cutout.getSafeInsetLeft()/density);
                 right=(int)Math.ceil(cutout.getSafeInsetRight()/density);
@@ -214,9 +216,12 @@ public final class GraphicalRemoteDialog extends Dialog {
                     }
                 }
             }
+            if(android.os.Build.VERSION.SDK_INT>=29){
+                gestureBottom=(int)Math.ceil(insets.getMandatorySystemGestureInsets().bottom/density);
+            }
         }
         web.evaluateJavascript("if(window.studioHeaderInsets)window.studioHeaderInsets("
-                +top+","+left+","+right+","+cutLeft+","+cutRight+","+cutBottom+")",null);
+                +top+","+left+","+right+","+cutLeft+","+cutRight+","+cutBottom+","+bottom+","+gestureBottom+","+(reversed?1:0)+")",null);
     }
 
     @SuppressWarnings("deprecation")
@@ -305,6 +310,7 @@ public final class GraphicalRemoteDialog extends Dialog {
         usbConnected=device!=null;usbPermitted=usbConnected&&manager.hasPermission(device);
         usbTransmit=TransmitterPolicy.useUsb(TransmitterSettings.mode(host),usbConnected);
         publishTransmitter();updateRotation();
+        if(web!=null&&android.os.Build.VERSION.SDK_INT>=28)publishHeaderInsets(web.getRootWindowInsets());
     }
     private void chooseTransmitter(){
         if(closed||busy)return;

@@ -1,6 +1,6 @@
 package com.mixtervee.irstudio;
 import java.util.*;
-/** Flipper IR signals v1: raw and single-frame NEC family / Samsung32. */
+/** Flipper IR signals v1: raw, NEC family, Samsung32, Sony SIRC, Pioneer and Kaseikyo. */
 final class FlipperIrCodec {
     static IrplusCodec.Remote read(String body,String brand,String model){
         if(body.length()>2_000_000)throw new IllegalArgumentException("Remote too large");
@@ -44,6 +44,25 @@ final class FlipperIrCodec {
         }else if("parsed".equals(type)){
             String protocol=required(f,"protocol");
             long a=hex(required(f,"address")),c=hex(required(f,"command"));
+            // Sony and Pioneer require minimum frame counts, not simply
+            // a single copy of the waveform. Leave toggle-dependent protocols
+            // unlearned until their per-press state is supported.
+            if("SIRC".equals(protocol)||"SIRC15".equals(protocol)||"SIRC20".equals(protocol)){
+                int width="SIRC".equals(protocol)?12:"SIRC15".equals(protocol)?15:20;
+                if(a>=(1L<<(width-7))||c>127)throw new IllegalArgumentException("SIRC width");
+                return WinLircCodec.encode(40000,sony(a,c,width));
+            }
+            if("Pioneer".equals(protocol)){
+                if(a>255||c>255)throw new IllegalArgumentException("Pioneer width");
+                long value=a|((a^255)<<8)|(c<<16)|((c^255)<<24);
+                for(int repeat=0;repeat<2;repeat++)
+                    distance(times,value,32,8500,4225,500,500,1500,26000);
+                return WinLircCodec.encode(40000,times);
+            }
+            if("Kaseikyo".equals(protocol)){
+                if(a>0x3ffffffL||c>1023)throw new IllegalArgumentException("Kaseikyo width");
+                return WinLircCodec.encode(38000,kaseikyo(a,c));
+            }
             long bits;int count=32,header=9000,mark=560,space=1690;
             switch(protocol){
                 case "NEC": if(a>255||c>255)throw new IllegalArgumentException("NEC width");bits=a|((a^255)<<8)|(c<<16)|((c^255)<<24);break;
@@ -58,6 +77,41 @@ final class FlipperIrCodec {
             times.add(mark);times.add(40000);
         }else throw new IllegalArgumentException("Unsupported signal type");
         return WinLircCodec.encode(hz,times);
+    }
+    /** LSB-first pulse-distance frame, including final mark and trailing space. */
+    private static void distance(List<Integer> t,long bits,int count,int hm,int hs,
+                                 int mark,int zero,int one,int gap){
+        t.add(hm);t.add(hs);
+        for(int i=0;i<count;i++){t.add(mark);t.add(((bits>>>i)&1)!=0?one:zero);}
+        t.add(mark);t.add(gap);
+    }
+    private static List<Integer> sony(long address,long command,int width){
+        long bits=(address<<7)|command;
+        List<Integer> t=new ArrayList<>();
+        for(int frame=0;frame<3;frame++){
+            int elapsed=3000;t.add(2400);t.add(600);
+            for(int i=0;i<width;i++){
+                int mark=((bits>>>i)&1)!=0?1200:600;
+                t.add(mark);elapsed+=mark;
+                int gap=i==width-1?45000-elapsed:600;
+                t.add(gap);elapsed+=gap;
+            }
+        }
+        return t;
+    }
+    private static List<Integer> kaseikyo(long address,long command){
+        // Flipper's packed address fields: two-bit ID, vendor, two genres.
+        int vendor=(int)(address>>>8)&0xffff;
+        int lo=vendor&255,hi=vendor>>>8;
+        int parity=lo^hi;parity=(parity&15)^(parity>>>4);
+        int b2=parity|((int)((address>>>4)&15)<<4);
+        int b3=(int)(address&15)|((int)(command&15)<<4);
+        int b4=((int)((address>>>24)&3)<<6)|(int)(command>>>4);
+        int b5=b2^b3^b4;
+        long packed=(long)lo|((long)hi<<8)|((long)b2<<16)|((long)b3<<24)|((long)b4<<32)|((long)b5<<40);
+        List<Integer> t=new ArrayList<>();
+        distance(t,packed,48,3456,1728,432,432,1296,74000);
+        return t;
     }
     private static String required(Map<String,String> f,String key){String v=f.get(key);if(v==null||v.isEmpty())throw new IllegalArgumentException("Missing "+key);return v;}
     private static long hex(String raw){
