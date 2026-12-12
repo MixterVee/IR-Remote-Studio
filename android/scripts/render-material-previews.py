@@ -18,10 +18,17 @@ with tempfile.TemporaryDirectory() as td:
     images=re.findall(r'--material-grain:url\("(data:image/[^"]+)"\)',html)
     images=[x for x in images if 'base64,' in x]
     assert len(images)==26, len(images)
+    sprites=re.findall(r'--skin-[a-z-]+:url\("(data:image/webp;base64,[^"]+)"\)',html)
+    assert len(sprites)==156, len(sprites)
+    # Verify each sprite once, independently of the WebView render.
+    import base64
+    for src in sprites:
+        raw=base64.b64decode(src.split(',',1)[1],validate=True)
+        assert raw[:4]==b'RIFF' and raw[8:12]==b'WEBP', 'Invalid skin sprite'
     for material in ids:
         data=dict(name='Onkyo Receiver',items=items,style=json.dumps(dict(material=material,layout='smart',depth='deep',density='compact',topSpacing=8)),dedicated=True,emitter=True,revision=1,remotes=[],pickerPrefs='{}',appAppearance=material)
         stub='<script>window.Studio=new Proxy({data:()=>JSON.stringify('+json.dumps(data)+'),iconManagerPrefs:()=>\"{}\",installedPacks:()=>\"[]\"},{get:(o,k)=>o[k]||(()=>{})});window.addEventListener(\"error\",e=>document.documentElement.dataset.renderError=e.message);</script>'
-        check='<script>Promise.all('+json.dumps(images)+'.map(src=>new Promise((resolve,reject)=>{const i=new Image();i.onload=()=>resolve();i.onerror=reject;i.src=src;}))).then(()=>document.documentElement.dataset.images=\"ok\",()=>document.documentElement.dataset.images=\"failed\");setTimeout(()=>{const p=document.getElementById(\"phone\");if(p.dataset.material&&p.querySelectorAll(\".key\").length>0&&!document.documentElement.dataset.renderError)document.documentElement.dataset.renderReady=\"yes\"},350);</script>'
+        check='<script>Promise.all('+json.dumps(images)+'.map(src=>new Promise((resolve,reject)=>{const i=new Image();i.onload=()=>resolve();i.onerror=reject;i.src=src;}))).then(()=>document.documentElement.dataset.images=\"ok\",()=>document.documentElement.dataset.images=\"failed\");setTimeout(()=>{const p=document.getElementById(\"phone\");if(p.dataset.material&&getComputedStyle(p).getPropertyValue("--skin-key").includes("data:image/webp")&&p.querySelectorAll(\".key\").length>0&&!document.documentElement.dataset.renderError)document.documentElement.dataset.renderReady=\"yes\"},350);</script>'
         preview=html.replace('<script>',stub+'<script>',1).replace('</body>',check+'</body>')
         p=td/(material+'.html');p.write_text(preview)
         base=[chrome,'--headless','--no-sandbox','--disable-dev-shm-usage','--disable-gpu','--hide-scrollbars','--window-size=412,900','--virtual-time-budget=1000','--no-first-run','--no-default-browser-check']
