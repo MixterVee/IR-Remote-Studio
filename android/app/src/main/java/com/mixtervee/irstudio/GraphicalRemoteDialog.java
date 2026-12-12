@@ -479,7 +479,7 @@ public final class GraphicalRemoteDialog extends Dialog {
         @JavascriptInterface public void saveAppAppearance(String value) {
             if (value == null || !java.util.Arrays.asList("graphite", "pearl", "black", "silver",
                     "black-aluminum", "gunmetal", "blue-steel", "copper", "titanium",
-                    "champagne", "dark-satin", "carbon-fibre", "wood-grain", "leather", "textured-rubber", "premium-aluminum", "gunmetal-titanium", "champagne-brass", "smoked-glass", "slate-stone", "vintage-bakelite").contains(value)) return;
+                    "champagne", "dark-satin", "carbon-fibre", "wood-grain", "leather", "textured-rubber", "premium-aluminum", "gunmetal-titanium", "champagne-brass", "smoked-glass", "slate-stone", "vintage-bakelite", "black-marble", "damascus-steel", "forged-carbon", "rose-gold", "piano-black", "pearlescent", "holographic-metal", "antique-bronze").contains(value)) return;
             preferences.edit().putString("app_appearance_v1", value).apply();
         }
         @JavascriptInterface public void fullscreen(boolean enabled) {
