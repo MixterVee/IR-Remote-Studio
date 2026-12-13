@@ -3,7 +3,8 @@
 The existing functional layout, material IDs, controls and IR bridge are untouched.
 """
 import base64, io, pathlib, zipfile
-from PIL import Image
+from PIL import Image, ImageFilter
+import numpy as np
 root=pathlib.Path(__file__).resolve().parents[2]
 pack=root/'android/reference/irrs-reference-art-v0.9.1.zip'
 p=root/'android/app/src/main/assets/graphical_remote.html'
@@ -11,6 +12,30 @@ ids=['textured-rubber','leather','wood-grain','vintage-bakelite','smoked-glass',
 names=['body','key0','key1','key2','key3','red','pad','ok']
 if not pack.is_file():
     raise SystemExit('Missing reference art package: upload irrs-reference-art-v0.9.1.zip to android/reference/')
+def bakelite_body(data):
+    """Keep reference pigments and fine resin detail, remove recurring large motif."""
+    im=Image.open(io.BytesIO(data)).convert('RGB')
+    w,h=im.size
+    original=np.asarray(im,dtype=np.float32)
+    smooth=np.asarray(im.filter(ImageFilter.GaussianBlur(14)),dtype=np.float32)
+    residual=original-smooth
+    rng=np.random.default_rng(925012)
+    def field(nx,ny):
+        return np.asarray(Image.fromarray(rng.random((ny,nx),dtype=np.float32),mode='F').resize((w,h),Image.Resampling.BICUBIC))
+    broad=.60*field(4,6)+.26*field(9,13)+.14*field(22,33)
+    fold=field(7,11)-.5
+    # One continuous non-periodic resin volume: sparse warm patches of different
+    # size and irregular density, not a copy of the repeated diagonal cloud.
+    t=np.clip((broad+.10*fold-.30)/.58,0,1)
+    t=t*t*(3-2*t)
+    lo=np.percentile(original.reshape(-1,3),18,axis=0)
+    hi=np.percentile(original.reshape(-1,3),93,axis=0)
+    surface=lo+(hi-lo)*t[...,None]
+    surface+=residual*(.18+.30*t[...,None])
+    out=Image.fromarray(np.uint8(np.clip(surface,0,255)),'RGB')
+    b=io.BytesIO();out.save(b,format='WEBP',quality=92,method=4)
+    return b.getvalue()
+
 css=['/* BEGIN REFERENCE ART */']
 with zipfile.ZipFile(pack) as z:
     expected={f'{id}/{name}.webp' for id in ids for name in names}
@@ -19,6 +44,7 @@ with zipfile.ZipFile(pack) as z:
         props=[]
         for name in names:
             data=z.read(f'{id}/{name}.webp')
+            if id=='vintage-bakelite' and name=='body': data=bakelite_body(data)
             with Image.open(io.BytesIO(data)) as im:
                 im.load()
                 assert im.format=='WEBP' and min(im.size)>75,(id,name,im.size)

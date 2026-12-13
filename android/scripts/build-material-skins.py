@@ -168,30 +168,41 @@ def material_map(id,source,index):
         lum=100+np.interp(t,coords,layer)+13*macro+3*mid+1.6*fine
         a=np.stack((lum*.91,lum,lum*1.07),axis=-1)
     elif id=='black-marble':
-        # Sparse, branching mineral fractures on a single full-height slab.
-        # Draw long irregular paths and taper secondary branches naturally.
-        base=20+15*macro+6*mid+1.2*fine
-        im=image_rgb(np.stack((base*.91,base,base*1.05),axis=-1))
-        veins=Image.new('RGBA',(W,H),(0,0,0,0)); draw=ImageDraw.Draw(veins,'RGBA')
-        for k,(sx,sy,ex,ey) in enumerate([(-60,310,780,80),(510,-90,110,1430),(-55,1120,780,880)]):
-            t=np.linspace(0,1,220)
-            noise=np.interp(t,np.linspace(0,1,19),rng.normal(0,1,19))
-            noise2=np.interp(t,np.linspace(0,1,70),rng.normal(0,1,70))
-            xs=sx+(ex-sx)*t+38*noise+5*noise2
-            ys=sy+(ey-sy)*t+28*noise+4*noise2
-            pts=list(zip(xs,ys))
-            draw.line(pts,fill=(103,111,119,65),width=7)
-            draw.line(pts,fill=(165,170,173,110),width=2)
-            for j in (36,87,135,176):
-                n=46; q=np.linspace(0,1,n)
-                sign=-1 if (j+k)%2 else 1
-                bx=xs[j]+sign*rng.uniform(65,165)*q+np.cumsum(rng.normal(0,1.9,n))
-                by=ys[j]+rng.uniform(55,150)*q+np.cumsum(rng.normal(0,1.9,n))
-                for m in range(n-1):
-                    draw.line([(bx[m],by[m]),(bx[m+1],by[m+1])],fill=(171,180,184,int(94*(1-q[m]))),width=1)
-        fog=veins.filter(ImageFilter.GaussianBlur(2.1))
-        im=Image.alpha_composite(im.convert('RGBA'),fog)
-        a=np.asarray(Image.alpha_composite(im,veins).convert('RGB'),dtype=np.float64)
+        # Polished Nero Marquina-inspired slab. Irregular calcite seams,
+        # clouded mineral inclusions, and secondary hairlines in a charcoal matrix.
+        # No tiled pattern, repeated sine waves or uniform stroked polylines.
+        cloud=fbm(rng,[(4,6,.68),(11,17,.35),(28,45,.16),(75,123,.07)])
+        grit=fbm(rng,[(100,170,.5),(260,440,.3)])
+        base=20+19*macro+20*cloud+7*mid+4*grit+1.0*fine
+        a=np.stack((base*.96,base,base*1.035),axis=-1)
+        warp=fbm(rng,[(5,7,.72),(13,20,.32),(35,56,.15),(92,150,.055)])
+        jag=fbm(rng,[(29,44,.65),(85,130,.35),(180,280,.12)])
+        # Distinct veins with varying orientation, roughness, thickness and
+        # intermittent calcite-rich pockets; fragments follow the same fracture.
+        veins=np.zeros((H,W),dtype=np.float64)
+        halos=np.zeros_like(veins)
+        for intercept,slope,bend,phase,weight in [(.14,-.52,.09,.2,1.0),(.67,-.65,.13,2.3,.82),(1.29,-.47,.07,4.1,.68)]:
+            center=intercept+slope*XX+bend*np.sin(XX*4.2+phase)+.115*warp+.022*jag
+            d=YY-center
+            width=np.clip(.0018+.0052*(field(rng,9,13)),.0013,.0085)
+            strength=np.clip(.57+1.5*cloud+.55*field(rng,13,20),.18,1)
+            core=np.exp(-((d/width)**2)*1.7)*strength
+            edge=np.exp(-((d/(width*3.1))**2)*1.4)*np.clip(.42+1.6*jag,.06,.9)
+            veins=np.maximum(veins,weight*core)
+            halos=np.maximum(halos,weight*edge)
+            for k in range(4):
+                anchor=rng.uniform(.08,.92); extent=rng.uniform(.11,.32); direction=rng.choice([-1,1])
+                u=(XX-anchor)*direction/extent
+                branch=center+rng.uniform(.055,.19)*np.clip(u,0,1)**.85+.018*warp
+                gate=np.clip(1-np.abs(u-.5)*2,0,1)**.55
+                line=np.exp(-((YY-branch)/(.0013+.0018*gate))**2)*gate
+                veins=np.maximum(veins,.52*weight*line)
+        # Veins are mineral colour, not white lines drawn on top; edge diffusion
+        # and variable opacity yield embedded crystalline material.
+        mineral=np.clip(veins*.92+halos*.21,0,.96)
+        inclusion=np.clip((cloud-.10)*2.3,0,.23)*(1-mineral)
+        stone=np.stack((176+22*grit,181+22*grit,179+21*grit),axis=-1)
+        a=a*(1-mineral[...,None])+stone*mineral[...,None]+inclusion[...,None]*np.array([22,26,28])
     elif id=='slate-stone':
         # Identical to v0.8.9: intentionally preserve approved/non-target finishes.
         warp=fbm(rng,[(5,8,.9),(14,24,.28),(38,70,.13)])
@@ -270,6 +281,7 @@ def lighting_sprite(id,circle=False,pressed=False):
     if id=='carbon-fibre': gloss=.58
     if id=='wood-grain': gloss=.48
     if id=='leather': gloss=.20
+    if id=='black-marble': gloss=.94
     if id in {'smoked-glass','piano-black','vintage-bakelite'}: gloss=.94
     # Narrow chamfer with an almost flat circular face: no inflated doughnut.
     bevel=(5.5 if circle else 11.5) if id in {'wood-grain','leather','carbon-fibre','black-marble','damascus-steel'} else (8.5 if circle else 11.5)
@@ -291,7 +303,11 @@ def lighting_sprite(id,circle=False,pressed=False):
         angle=.5+.5*np.cos(2*(th+.65))
         hi+=u*(.28*angle+.028*(np.sin(rr*5.1)*.5+.5))
         shade+=u*.21*(1-angle)
-    elif id in {'smoked-glass','piano-black','vintage-bakelite','black-marble'}:
+    elif id=='black-marble':
+        q=x/w+.60*y/h
+        hi+=u*(.17*np.exp(-((q-.27)/.16)**2)+.065*np.exp(-((q-.30)/.023)**2))
+        shade+=u*.13*np.clip(q-.55,0,1)
+    elif id in {'smoked-glass','piano-black','vintage-bakelite'}:
         q=x/w+.42*y/h
         band=np.exp(-((q-.30)/.21)**2)
         boundary=np.exp(-((q-.31)/.024)**2)*np.clip(1-y/h,0,1)
