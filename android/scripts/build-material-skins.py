@@ -103,6 +103,9 @@ def material_map(id,source,index):
         dy,dx=np.gradient(relief)
         pores=field(rng,260,470)-.5
         lum=68+13*relief+23*(.65*dx+.75*dy)+6*macro+4*pores+1.1*fine-16*np.exp(-(gap/.85)**2)
+        # Preserve the organic relief while increasing microcontrast, with soft saturation.
+        center=float(np.median(lum)); spread=max(1.,float(np.std(lum)))
+        lum=82+36*np.tanh((lum-center)/(3*spread))
         lum=np.clip(lum,34,120)
         a=np.stack((lum*1.07,lum*.99,lum*.90),axis=-1)
     elif id=='textured-rubber':
