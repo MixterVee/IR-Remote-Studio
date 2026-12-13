@@ -20,8 +20,8 @@ android {
         applicationId 'com.mixtervee.irstudio.v056preview'
         minSdk 26
         targetSdk 34
-        versionCode 77
-        versionName '0.9.4-floating-preview'
+        versionCode 78
+        versionName '0.9.5-quiet-transmit'
     }
 
     // This dedicated test signing key must never be committed to Git.
