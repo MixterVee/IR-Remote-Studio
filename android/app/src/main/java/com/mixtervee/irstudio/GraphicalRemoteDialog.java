@@ -32,11 +32,15 @@ public final class GraphicalRemoteDialog extends Dialog {
     private final SharedPreferences preferences;
     private volatile String data;
     private String styleKey;
-    private boolean texturePreviewActive;
+    private volatile boolean texturePreviewActive;
+    private volatile int usbEpoch;
+    private boolean usbBurstActive;
+    private final UsbTapQueue<IrplusCodec.Signal> usbTaps = new UsbTapQueue<>(6, 1500, android.os.SystemClock::elapsedRealtime);
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final ExecutorService inspectionWorker = Executors.newSingleThreadExecutor();
     private WebView web;
-    private boolean closed, busy, dedicated, usbTransmit, receiverRegistered;
+    private volatile boolean closed;
+    private boolean busy, dedicated, usbTransmit, receiverRegistered;
     private int originalOrientation;
     private boolean orientationOwned;
     private boolean usbConnected, usbPermitted;
@@ -45,6 +49,7 @@ public final class GraphicalRemoteDialog extends Dialog {
             String action=intent.getAction();
             if(android.hardware.usb.UsbManager.ACTION_USB_DEVICE_ATTACHED.equals(action)
                     ||android.hardware.usb.UsbManager.ACTION_USB_DEVICE_DETACHED.equals(action)){
+                if(android.hardware.usb.UsbManager.ACTION_USB_DEVICE_DETACHED.equals(action)) cancelUsbTaps();
                 refreshTransmitter();
                 // Some vendor ROMs update enumeration just after broadcasting.
                 if(web!=null)web.postDelayed(()->refreshTransmitter(),200);
@@ -360,7 +365,17 @@ public final class GraphicalRemoteDialog extends Dialog {
         if (closed || index < 0 || index >= items.size()) return;
         IrplusCodec.Item item = items.get(index);
         if (item.space || item.prontoHex.isEmpty()) { status("Not learned"); return; }
-        if (busy) { status("IR busy — try again"); return; }
+        if (busy) {
+            if (usbBurstActive && usbTransmit && !texturePreviewActive) {
+                final IrplusCodec.Signal queued;
+                try { queued=IrplusCodec.decodePronto(item.prontoHex); }
+                catch (RuntimeException error) { status("Invalid signal: " + error.getMessage()); return; }
+                if (!usbTaps.offer(queued)) { status("IR busy — tap queue full"); return; }
+                if (haptic) web.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+                return;
+            }
+            status("IR busy — try again"); return;
+        }
         refreshTransmitter();
         final boolean useUsb=usbTransmit;
         final android.hardware.usb.UsbManager manager=useUsb?usbManager():null;
@@ -374,27 +389,68 @@ public final class GraphicalRemoteDialog extends Dialog {
         catch (RuntimeException e) { status("Invalid signal: " + e.getMessage()); return; }
         busy = true;
         if (haptic) web.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+        if (useUsb) { startUsbBurst(manager,dongle,signal); return; }
         status((useUsb?"USB sending ":"Sending ") + item.label + "…");
         try {
             worker.execute(() -> {
                 String result;
                 try {
-                    if(useUsb)result=OcrustarUsbLearner.transmitD552(manager,dongle,signal);
-                    else {emitter.transmit(signal.carrierHz, signal.microseconds);result = "Sent: " + item.label;}
+                    emitter.transmit(signal.carrierHz, signal.microseconds);result = "Sent: " + item.label;
                 } catch (RuntimeException error) {
                     result = "IR failed: " + error.getMessage();
                 }
                 final String message = result;
                 host.runOnUiThread(() -> {
                     busy=false;if(closed)return;
-                    if(useUsb&&message.startsWith("IR failed:")){
-                        status("USB transmission failed");
-                        new android.app.AlertDialog.Builder(host).setTitle("Ocrustar transmission diagnostic")
-                                .setMessage(message).setPositiveButton("OK",null).show();
-                    }else status(message);
+                    status(message);
                 });
             });
         } catch (RejectedExecutionException ignored) { busy = false; }
+    }
+
+    private void cancelUsbTaps() { usbEpoch++; usbTaps.clear(); }
+
+    private void startUsbBurst(android.hardware.usb.UsbManager manager,
+            android.hardware.usb.UsbDevice dongle, IrplusCodec.Signal first) {
+        usbBurstActive=true;busy=true;
+        final int epoch=usbEpoch;
+        try {
+            worker.execute(() -> {
+                final boolean[] uncertain={false};
+                String failure=null;
+                try {
+                    OcrustarUsbLearner.transmitD552Burst(manager,dongle,first,
+                            () -> usbTaps.pollFresh(300),
+                            message -> {
+                                if(message.contains("no ACK observed")) { uncertain[0]=true; usbTaps.clear(); }
+                                host.runOnUiThread(() -> { if(!closed&&epoch==usbEpoch)status(message); });
+                            },
+                            () -> !closed&&!texturePreviewActive&&epoch==usbEpoch);
+                } catch(RuntimeException error) { failure=error.getMessage(); if(failure==null)failure="Unknown USB error"; }
+                final String problem=failure;
+                host.runOnUiThread(() -> {
+                    usbBurstActive=false;busy=false;
+                    if(closed)return;
+                    if(epoch!=usbEpoch||texturePreviewActive){usbTaps.clear();return;}
+                    if(problem!=null){
+                        usbTaps.clear();status("USB transmission failed");
+                        new android.app.AlertDialog.Builder(host).setTitle("Ocrustar transmission diagnostic")
+                                .setMessage(problem).setPositiveButton("OK",null).show();
+                        return;
+                    }
+                    if(uncertain[0]){usbTaps.clear();return;}
+                    // A tap may arrive just as the worker closes an idle session.
+                    // Only send it if still fresh, with the same permitted dongle.
+                    IrplusCodec.Signal pending=usbTaps.pollFresh(0);
+                    if(pending!=null){
+                        android.hardware.usb.UsbDevice current=OcrustarUsbLearner.findD552(manager);
+                        if(usbTransmit&&current!=null&&current.getDeviceId()==dongle.getDeviceId()&&manager.hasPermission(current))
+                            startUsbBurst(manager,current,pending);
+                        else {usbTaps.clear();status("USB unavailable — reconnect Ocrustar");}
+                    }
+                });
+            });
+        } catch(RejectedExecutionException ignored) { usbBurstActive=false;busy=false;usbTaps.clear(); }
     }
 
     public final class Bridge {
@@ -477,7 +533,7 @@ public final class GraphicalRemoteDialog extends Dialog {
             host.runOnUiThread(() -> { if (!closed && generation == revision && !texturePreviewActive) send(id, haptic); });
         }
         @JavascriptInterface public void texturePreviewActive(boolean active, int generation) {
-            host.runOnUiThread(() -> { if (!closed && generation == revision) texturePreviewActive = active; });
+            host.runOnUiThread(() -> { if (!closed && generation == revision) { texturePreviewActive = active; if(active)cancelUsbTaps(); } });
         }
         @JavascriptInterface public void savePreviewPosition(double x, double y, int generation) {
             if (!Double.isFinite(x) || !Double.isFinite(y) || x < 0 || x > 1 || y < 0 || y > 1) return;
@@ -505,6 +561,7 @@ public final class GraphicalRemoteDialog extends Dialog {
             host.runOnUiThread(() -> {
                 if (closed) return;
                 preferences.edit().putBoolean("dedicated", enabled).apply();
+                if (!enabled) cancelUsbTaps();
                 if (dedicated != enabled) applyDedicated(enabled);
                 refreshTransmitter();
             });
@@ -540,6 +597,7 @@ public final class GraphicalRemoteDialog extends Dialog {
     @Override protected void onStop() {
         applyDedicated(false);
         closed = true;
+        cancelUsbTaps();
         if(receiverRegistered){try{host.unregisterReceiver(usbEvents);}catch(IllegalArgumentException ignored){}receiverRegistered=false;}
         worker.shutdownNow();
         inspectionWorker.shutdownNow();

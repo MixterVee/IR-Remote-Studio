@@ -90,6 +90,7 @@ public class MainActivity extends Activity {
     private boolean u1LearningConsent;
     private int selectedDevice = 0;
     private boolean launchRemotePending;
+    private ScrollView workshopPage;
     private GraphicalRemoteDialog activeRemoteDialog;
 
     @Override
@@ -192,7 +193,7 @@ public class MainActivity extends Activity {
             final int preferred = selectedDevice;
             getWindow().getDecorView().post(() -> {
                 if (isFinishing() || isDestroyed() || activeRemoteDialog != null) return;
-                if (preferred < 0 || preferred >= remotes.size()) return;
+                if (preferred < 0 || preferred >= remotes.size()) { showWorkshop(); return; }
                 selectedDevice = preferred;
                 deviceSpinner.setSelection(preferred);
                 openGraphicalRemote(true);
@@ -213,11 +214,14 @@ public class MainActivity extends Activity {
         super.onDestroy();
     }
 
+    private void showWorkshop() { if (workshopPage != null) workshopPage.setVisibility(View.VISIBLE); }
+
     private void openGraphicalRemote(boolean forceFullscreen) {
         if (activeRemoteDialog != null) return;
         IrplusCodec.Remote remote = current();
-        if (remote == null) { toast("Import or create a remote first."); return; }
+        if (remote == null) { showWorkshop(); toast("Import or create a remote first."); return; }
         if (ocrustarLearning || u1TargetRemote != null) {
+            showWorkshop();
             toast("Finish or cancel active learning before opening Remote Mode.");
             return;
         }
@@ -226,7 +230,7 @@ public class MainActivity extends Activity {
                     new ArrayList<>(remotes), selectedDevice, this::switchGraphicalRemote);
             activeRemoteDialog = dialog;
             dialog.setOnDismissListener(d -> {
-                if (activeRemoteDialog == dialog) activeRemoteDialog = null;
+                if (activeRemoteDialog == dialog) { activeRemoteDialog = null; showWorkshop(); }
             });
             dialog.show();
             getPreferences(MODE_PRIVATE).edit()
@@ -236,6 +240,7 @@ public class MainActivity extends Activity {
         } catch (RuntimeException error) {
             if (activeRemoteDialog != null) activeRemoteDialog.dismiss();
             activeRemoteDialog = null;
+            showWorkshop();
             toast("Could not open Remote Mode: " + error.getMessage());
         }
     }
@@ -279,6 +284,9 @@ public class MainActivity extends Activity {
         page.setFillViewport(true);
         page.setBackgroundColor(DARK);
         page.setVerticalScrollBarEnabled(true);
+        workshopPage = page;
+        if (launchRemotePending) page.setVisibility(View.INVISIBLE);
+        getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(DARK));
         setContentView(page);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -1866,10 +1874,29 @@ public class MainActivity extends Activity {
     }
 
     private void openStyledImport() {
-        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-        intent.setType("*/*");
-        intent.addCategory(Intent.CATEGORY_OPENABLE);
-        startActivityForResult(intent, IMPORT_STYLED);
+        new AlertDialog.Builder(this).setTitle("Import styled IRRS remote")
+                .setMessage("Choose a previously exported .irrs.json file. This adds a remote without replacing your existing ones. You can cancel here, or use Android Back to leave the file picker without importing.")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Choose file", (dialog, which) -> {
+                    showWorkshop();
+                    launchRemotePending = false;
+                    // The system picker needs normal Android navigation, not immersive remote mode.
+                    getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_FULLSCREEN);
+                    getWindow().getDecorView().setSystemUiVisibility(0);
+                    if (android.os.Build.VERSION.SDK_INT >= 30) {
+                        getWindow().setDecorFitsSystemWindows(true);
+                        android.view.WindowInsetsController controller = getWindow().getInsetsController();
+                        if (controller != null) controller.show(android.view.WindowInsets.Type.systemBars());
+                    }
+                    Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                    intent.setType("*/*");
+                    intent.addCategory(Intent.CATEGORY_OPENABLE);
+                    try { startActivityForResult(intent, IMPORT_STYLED); }
+                    catch (android.content.ActivityNotFoundException error) {
+                        setStatus("No Android file picker available.");
+                        toast("No file picker available.");
+                    }
+                }).show();
     }
 
     private void exportStyled(Uri uri) throws Exception {
@@ -2450,7 +2477,14 @@ public class MainActivity extends Activity {
     @Override @SuppressWarnings("deprecation")
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (resultCode != RESULT_OK || data == null) return;
+        if (resultCode != RESULT_OK || data == null) {
+            if (requestCode == IMPORT_STYLED) {
+                launchRemotePending = false;
+                showWorkshop();
+                setStatus("Styled import canceled.");
+            }
+            return;
+        }
         if (requestCode == IMPORT_DEVICE) {
             java.util.LinkedHashSet<Uri> selected = new java.util.LinkedHashSet<>();
             android.content.ClipData clips = data.getClipData();

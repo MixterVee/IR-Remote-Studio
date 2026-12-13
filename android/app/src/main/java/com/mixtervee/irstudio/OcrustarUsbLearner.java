@@ -74,10 +74,18 @@ public final class OcrustarUsbLearner {
         return null;
     }
     public static synchronized String transmitD552(UsbManager manager, UsbDevice device, IrplusCodec.Signal signal) {
+        final String[] result = {null};
+        transmitD552Burst(manager, device, signal, () -> null, message -> result[0] = message, () -> true);
+        return result[0];
+    }
+
+    /** One authenticated connection for a serial burst. No retry after any write. */
+    public static synchronized void transmitD552Burst(UsbManager manager, UsbDevice device,
+            IrplusCodec.Signal first, java.util.function.Supplier<IrplusCodec.Signal> next,
+            java.util.function.Consumer<String> result, java.util.function.BooleanSupplier allowed) {
         if(manager==null||device==null||device.getVendorId()!=0x045c||device.getProductId()!=0x0132)
             throw new IllegalArgumentException("Ocrustar 045C:0132 not connected.");
         if(!manager.hasPermission(device))throw new IllegalStateException("USB permission required.");
-        java.util.List<byte[]> frames=OcrustarTransmitCodec.frames(signal.carrierHz,signal.microseconds);
         Port port=bulkPort(device);
         if(port==null)throw new IllegalStateException("Expected USB bulk endpoints 02/82 not found.");
         UsbDeviceConnection connection=manager.openDevice(device);
@@ -91,24 +99,40 @@ public final class OcrustarUsbLearner {
             Handshake identity=handshake(connection,port,device.getProductId(),trace,receiver);
             if(!"D552".equals(identity.model))throw new IllegalStateException("D552 model identity required; got "+identity.model+". No IR data sent.");
             if(identity.acknowledged)trace.log(readPostAuthVersion(receiver,trace));
-            receiver.discardPending();trace.setPhase(3);
-            if(Thread.currentThread().isInterrupted())throw new IllegalStateException("Transmission canceled before write.");
-            int bytes=0;
-            for(int i=0;i<frames.size();i++){
-                byte[] frame=frames.get(i);
-                int sent=connection.bulkTransfer(port.out,frame,frame.length,1000);
-                trace.log("TX frame "+(i+1)+"/"+frames.size()+": "+sent+"/"+frame.length+" bytes");
-                if(sent!=frame.length)throw new IllegalStateException("USB transmit frame "+(i+1)+" incomplete. No retry.");
-                bytes+=sent;if(i+1<frames.size())SystemClock.sleep(2);
+            trace.setPhase(3);
+            IrplusCodec.Signal signal=first;
+            while(signal!=null&&allowed.getAsBoolean()&&!Thread.currentThread().isInterrupted()){
+                receiver.checkFailure();
+                java.util.List<byte[]> frames=OcrustarTransmitCodec.frames(signal.carrierHz,signal.microseconds);
+                receiver.discardPending();
+                if(!allowed.getAsBoolean()||Thread.currentThread().isInterrupted())break;
+                int bytes=0;
+                for(int i=0;i<frames.size();i++){
+                    byte[] frame=frames.get(i);
+                    int sent=connection.bulkTransfer(port.out,frame,frame.length,1000);
+                    trace.log("TX frame "+(i+1)+"/"+frames.size()+": "+sent+"/"+frame.length+" bytes");
+                    if(sent!=frame.length)throw new IllegalStateException("USB transmit frame "+(i+1)+" incomplete. No retry.");
+                    bytes+=sent;if(i+1<frames.size())SystemClock.sleep(2);
+                }
+                long duration=0;for(int micros:signal.microseconds)duration+=micros;
+                long now=SystemClock.elapsedRealtime();
+                // Never overlap actual IR waveforms, even if the ACK arrives early.
+                long earliest=now+(duration+999)/1000+25;
+                long deadline=Math.max(now+450,earliest+125);
+                boolean ack=false;
+                while(SystemClock.elapsedRealtime()<deadline){
+                    long current=SystemClock.elapsedRealtime();
+                    if(ack&&current>=earliest)break;
+                    long until=ack?earliest:deadline;
+                    byte[] packet=receiver.poll((int)Math.max(1,Math.min(100,until-current)));
+                    if(packet!=null&&packet.length==4&&startsWith(packet,(byte)0xff))ack=true;
+                }
+                result.accept("USB write complete · "+frames.size()+" frame(s), "+bytes+" bytes · "+(ack?"dongle ACK received":"no ACK observed")+" — check target");
+                // Without an ACK the session state is uncertain. Do not send queued
+                // presses on this session or retry the just-written command.
+                if(!ack)break;
+                signal=allowed.getAsBoolean()?next.get():null;
             }
-            long duration=0;for(int micros:signal.microseconds)duration+=micros;
-            long deadline=SystemClock.elapsedRealtime()+Math.max(450,duration/1000+150);
-            boolean ack=false;
-            while(SystemClock.elapsedRealtime()<deadline){
-                byte[] packet=receiver.poll((int)Math.max(1,Math.min(100,deadline-SystemClock.elapsedRealtime())));
-                if(packet!=null&&packet.length==4&&startsWith(packet,(byte)0xff))ack=true;
-            }
-            return "USB write complete · "+frames.size()+" frame(s), "+bytes+" bytes · "+(ack?"dongle ACK received":"no ACK observed")+" — check target";
         }catch(RuntimeException error){
             throw new IllegalStateException(error.getMessage()+"\n\nUSB TRANSACTION TRACE\n"+trace.report(),error);
         }finally{
