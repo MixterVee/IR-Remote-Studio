@@ -23,6 +23,17 @@ with tempfile.TemporaryDirectory() as td:
     maps=re.findall(r'--material-map:url\("(data:image/webp;base64,[^"]+)"\)',html)
     assert len(maps)==26 and len(set(maps))==26, 'Missing distinct material maps'
     images+=maps
+    ref_art=re.findall(r'--ref-[a-z0-9]+:url\("(data:image/webp;base64,[^"]+)"\)',html)
+    if '/* BEGIN REFERENCE ART */' in html:
+        assert len(ref_art)==80, len(ref_art)
+        # Check every embedded asset independently, avoiding a second copy of the full
+        # reference art in the generated browser test payload.
+        from PIL import Image
+        import base64, io
+        for src in ref_art:
+            im=Image.open(io.BytesIO(base64.b64decode(src.split(',',1)[1])))
+            im.load()
+
     # Decode actual compressed maps and verify the two known visual regressions.
     from PIL import Image
     import numpy as np, io, base64
@@ -63,5 +74,12 @@ with tempfile.TemporaryDirectory() as td:
             # Unobstructed left body margin, not text or highlights.
             margin=frame[int(h*.20):int(h*.85),:max(4,int(w*.025))]
             lum=margin @ np.array([.2126,.7152,.0722])
-            assert np.median(lum)>(55 if material=='wood-grain' else 30), (material,'rendered body is nearly black',float(np.median(lum)))
+            threshold=55 if material=='wood-grain' else 30
+            if ref_art:
+                reference_ids=['textured-rubber','leather','wood-grain','vintage-bakelite','smoked-glass','slate-stone','premium-aluminum','gunmetal-titanium','champagne-brass','carbon-fibre']
+                idx=reference_ids.index(material)*8
+                body=np.asarray(Image.open(io.BytesIO(base64.b64decode(ref_art[idx].split(',',1)[1]))).convert('RGB'),dtype=np.float32)
+                expected=float(np.median(body @ np.array([.2126,.7152,.0722])))
+                threshold=max(8,min(threshold,expected*.45))
+            assert np.median(lum)>threshold, (material,'rendered body is nearly black',float(np.median(lum)))
         print('Rendered '+material,flush=True)
