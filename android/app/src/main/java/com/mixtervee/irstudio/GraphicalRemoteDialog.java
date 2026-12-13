@@ -32,6 +32,7 @@ public final class GraphicalRemoteDialog extends Dialog {
     private final SharedPreferences preferences;
     private volatile String data;
     private String styleKey;
+    private boolean texturePreviewActive;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final ExecutorService inspectionWorker = Executors.newSingleThreadExecutor();
     private WebView web;
@@ -94,6 +95,7 @@ public final class GraphicalRemoteDialog extends Dialog {
             obj.put("dedicated", fullscreen);
             obj.put("revision", nextRevision);
             obj.put("appAppearance", preferences.getString("app_appearance_v1", "graphite"));
+            obj.put("previewEdge", preferences.getString("preview_edge_v1", "bottom"));
             obj.put("emitter", emitter != null && emitter.hasIrEmitter());
             obj.put("usbTransmit",usbTransmit);
             obj.put("txMode",TransmitterSettings.mode(host));
@@ -139,6 +141,7 @@ public final class GraphicalRemoteDialog extends Dialog {
             String nextData = obj.toString();
             items = nextItems;
             styleKey = nextStyleKey;
+            texturePreviewActive = false;
             selectedRemote = index;
             revision = nextRevision;
             data = nextData;
@@ -466,7 +469,14 @@ public final class GraphicalRemoteDialog extends Dialog {
             });
         }
         @JavascriptInterface public void press(int id, boolean haptic, int generation) {
-            host.runOnUiThread(() -> { if (!closed && generation == revision) send(id, haptic); });
+            host.runOnUiThread(() -> { if (!closed && generation == revision && !texturePreviewActive) send(id, haptic); });
+        }
+        @JavascriptInterface public void texturePreviewActive(boolean active, int generation) {
+            host.runOnUiThread(() -> { if (!closed && generation == revision) texturePreviewActive = active; });
+        }
+        @JavascriptInterface public void savePreviewEdge(String edge) {
+            if ("top".equals(edge) || "bottom".equals(edge))
+                preferences.edit().putString("preview_edge_v1", edge).apply();
         }
         @JavascriptInterface public void saveStyle(String json, int generation) {
             if (json == null || json.length() > 150000) return;
@@ -497,7 +507,7 @@ public final class GraphicalRemoteDialog extends Dialog {
         }
         @JavascriptInterface public void selectRemote(int index, int generation) {
             host.runOnUiThread(() -> {
-                if (closed || generation != revision || index < 0 || index >= remoteCount || index == selectedRemote) return;
+                if (closed || generation != revision || texturePreviewActive || index < 0 || index >= remoteCount || index == selectedRemote) return;
                 if (busy) {
                     if (web != null) web.evaluateJavascript(
                             "window.studioPickerError('IR busy — try again')", null);

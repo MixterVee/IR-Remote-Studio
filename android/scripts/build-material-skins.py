@@ -64,7 +64,9 @@ def material_map(id,source,index):
         stripe=field(rng,170,5)-.5
         drift=field(rng,27,4)-.5
         v=.57+.28*macro+.10*drift+.14*stripe+.20*vessels+.036*mid+.011*fine
-        a=palette(v,['28160d','50301c','815035','b17c4f','d0a16d'])
+        # Warm walnut with dark pores and broad tonal variation.
+        v=np.clip(.56+(v-.56)*1.25,.08,.94)
+        a=palette(v,['24150e','4c2c1c','805035','b18154','d1a774'])
     elif id=='vintage-bakelite':
         # Warm translucent resin with irregular swirls on multiple scales.
         n=fbm(rng,[(5,8,.67),(14,22,.27),(32,53,.14),(85,140,.05)])
@@ -93,12 +95,20 @@ def material_map(id,source,index):
         ridge=np.exp(-((dist-1.3)/.8)**2)
         pores=field(rng,230,380)-.5
         v=.63+.22*macro+.14*(grain-.5)-.22*crease+.095*ridge+.09*mid+.038*pores+.013*fine
-        a=palette(v,['24160e','493121','704e35','987355','c5a080'])
+        # Charcoal black leather with subtle warm relief, not tan upholstery.
+        z=np.asarray(v,dtype=np.float64)
+        z=(z-np.median(z))/max(.015,float(np.std(z)))
+        lum=np.clip(69+15*z,29,116)
+        a=np.stack((lum*1.035,lum,lum*.955),axis=-1)
     elif id=='textured-rubber':
         micro=field(rng,245,410)-.5
         pores=np.clip((micro-.13)*2.5,0,1)
         v=.58+.12*macro+.12*mid+.19*micro-.10*pores+.024*fine
-        a=palette(v,['192126','2f383d','505b60','69777d'])
+        # Matte rubber is intentionally lower contrast than leather.
+        z=np.asarray(v,dtype=np.float64)
+        z=(z-np.median(z))/max(.015,float(np.std(z)))
+        lum=np.clip(49+8*z,26,78)
+        a=np.stack((lum*.96,lum,lum*1.025),axis=-1)
     elif id=='carbon-fibre':
         # Fine 2x2 twill bundles; filament relief and a broad directional sheen.
         u=(X+Y)/8.0; v=(X-Y)/8.0
@@ -109,7 +119,13 @@ def material_map(id,source,index):
         filaments=.5+.5*np.cos(2*np.pi*(cross*4+.045*np.sin(along*.8)))
         seam=np.exp(-((cross-.04)/.09)**2)+np.exp(-((cross-.96)/.09)**2)
         z=.34+.25*profile+.12*over+.085*filaments-.095*seam+.12*macro+.014*fine
-        a=palette(z,['10171c','28353c','596970','8e9da4'])
+        # Map the relief directly to bounded, cool charcoal luminance.  The
+        # twill repeats only as real weave does; broad lighting and fine noise
+        # vary continuously across the full portrait surface.
+        z=np.asarray(z,dtype=np.float64)
+        z=(z-np.median(z))/max(.015,float(np.std(z)))
+        lum=np.clip(72+17*z,29,125)
+        a=np.stack((lum*.90,lum,lum*1.055),axis=-1)
     elif id=='forged-carbon':
         # Individually placed angular elongated chopped fibre bundles.
         im=image_rgb(palette(.39+.28*macro+.06*mid,['080b0d','182128','38434b','77848b']))
@@ -178,7 +194,10 @@ def material_map(id,source,index):
         raise ValueError('Non-finite surface: '+id)
     if id in {'leather','carbon-fibre'}:
         lum=a @ np.array([.2126,.7152,.0722])
-        a=a*max(1,65/max(1,float(np.median(lum))))
+        # Lift the entire distribution without clipping all low values to zero.
+        a=np.clip(np.asarray(a,dtype=np.float64),0,255)
+        lum=a @ np.array([.2126,.7152,.0722])
+        a=np.clip(a+max(0,68-float(np.median(lum))),0,255)
     result=image_rgb(a)
     pixels=np.asarray(result,dtype=np.float32)
     lum=pixels @ np.array([.2126,.7152,.0722])
