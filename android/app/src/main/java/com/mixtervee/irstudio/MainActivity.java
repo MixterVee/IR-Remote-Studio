@@ -478,7 +478,8 @@ public class MainActivity extends Activity {
                 "Harmony USB diagnostics",
                 "About / Version",
                 "Remote Finder (IR databases)",
-                "Import styled IRRS remote"
+                "Import styled IRRS remote",
+                "Test Lab (candidate remotes)"
         };
         new AlertDialog.Builder(this)
                 .setTitle("Tools & Settings")
@@ -501,6 +502,7 @@ public class MainActivity extends Activity {
                         case 8: showAbout(); break;
                         case 9: RemoteDatabase.show(this, this::importDatabaseRemote, this::transmitPreview); break;
                         case 10: openStyledImport(); break;
+                        case 11: RemoteDatabase.showLab(this, this::importDatabaseRemote, this::transmitPreview); break;
                         default: break;
                     }
                 })
