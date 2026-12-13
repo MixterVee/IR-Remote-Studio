@@ -305,10 +305,10 @@ css.append('''
  box-shadow:0 calc(var(--depth)*.47) 2px #0009,0 calc(var(--lift)*.64) calc(2px + var(--lift)) #0006;
 }
 .phone[data-material]:not([data-material=none]) .ok{box-shadow:0 2px 2px #000a,0 0 0 1px #0007}
-.phone[data-material]:not([data-material=none]) .key[data-color=default]:is(:active,.pressed){border-image-source:var(--down);transform:translateY(calc(var(--depth)*.55));box-shadow:0 1px 2px #0008}
-.phone[data-material]:not([data-material=none]) .key[data-color=default][data-shape=pill]:is(:active,.pressed){border-image:none;background-image:var(--down),var(--material-map)}
+.phone[data-material]:not([data-material=none]) .key[data-color=default]:is(:active,.pressed){background-image:var(--material-map);background-size:max(100%,520px) max(100%,920px);background-position:var(--patch-x,37%) var(--patch-y,62%);background-repeat:no-repeat;border-image-source:var(--down);transform:translateY(calc(var(--depth)*.55));box-shadow:0 1px 2px #0008}
+.phone[data-material]:not([data-material=none]) .key[data-color=default][data-shape=pill]:is(:active,.pressed){border-image:none;background-image:var(--down),var(--material-map);background-size:100% 100%,max(100%,520px) max(100%,920px);background-position:center,var(--patch-x,37%) var(--patch-y,62%)}
 .phone[data-material]:not([data-material=none]) .ok:is(:active,.pressed),
-.phone[data-material]:not([data-material=none]) .key[data-color=default][data-shape=round]:is(:active,.pressed){border-image:none;background-image:var(--skin-round-down),var(--material-map);background-size:100% 100%,max(100%,520px) max(100%,920px);box-shadow:0 1px 2px #0008}
+.phone[data-material]:not([data-material=none]) .key[data-color=default][data-shape=round]:is(:active,.pressed){border-image:none;background-image:var(--skin-round-down),var(--material-map);background-size:100% 100%,max(100%,520px) max(100%,920px);background-position:center,var(--patch-x,23%) var(--patch-y,41%);box-shadow:0 1px 2px #0008}
 .phone[data-material]:not([data-material=none]) .key[data-color=red]{
  --face:var(--skin-red);--down:var(--skin-red-down);background:none;border-color:transparent;border-image-source:var(--face);border-image-slice:28 fill;border-image-width:15px;border-image-repeat:stretch;
  box-shadow:0 calc(var(--depth)*.5) 2px #0008,0 calc(var(--lift)*.62) calc(2px + var(--lift)) #0006;
