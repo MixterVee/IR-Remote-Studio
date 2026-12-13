@@ -477,7 +477,7 @@ public class MainActivity extends Activity {
                 "Full library backup / restore",
                 "Harmony USB diagnostics",
                 "About / Version",
-                "Remote Library (online database)",
+                "Remote Finder (IR databases)",
                 "Import styled IRRS remote"
         };
         new AlertDialog.Builder(this)

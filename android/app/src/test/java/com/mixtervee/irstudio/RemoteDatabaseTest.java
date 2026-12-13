@@ -18,4 +18,20 @@ public class RemoteDatabaseTest {
         assertFalse(e.confirmed);assertEquals("Hisense X",e.title());
         assertTrue(e.base().contains("flipperdevices/IRDB"));
     }
+    @Test public void cascadingFiltersAndAliasModel(){
+        RemoteDatabase.Entry a=new RemoteDatabase.Entry("TVs/Hisense/Hisense_RokuTV.ir",true);
+        RemoteDatabase.Entry b=new RemoteDatabase.Entry("TVs/HISENSE/Hisense_58R5.ir",true);
+        RemoteDatabase.Entry c=new RemoteDatabase.Entry("TVs/Sony/Sony_X90.ir",true);
+        RemoteDatabase.Entry d=new RemoteDatabase.Entry("ACs/Hisense/Hisense_AC.ir",true);
+        List<RemoteDatabase.Entry> all=java.util.Arrays.asList(a,b,c,d);
+        assertEquals(3,RemoteDatabase.manufacturerOptions(all,"TV").size());
+        List<String> models=RemoteDatabase.modelOptions(all,"TV","Hisense");
+        assertEquals(3,models.size());assertTrue(models.contains("65R6107 — Roku TV (tested)"));
+        RemoteDatabase.FinderState state=new RemoteDatabase.FinderState();
+        state.category="TV";state.brand="Hisense";state.model="65R6107 — Roku TV (tested)";
+        assertTrue(RemoteDatabase.matches(a,state));assertFalse(RemoteDatabase.matches(b,state));assertFalse(RemoteDatabase.matches(c,state));assertFalse(RemoteDatabase.matches(d,state));
+        state.query="65R-6107";assertTrue(RemoteDatabase.matches(a,state));
+        state.query="HU-RCRUS-21G";assertTrue(RemoteDatabase.matches(a,state));
+        state.query="nonexistent";assertFalse(RemoteDatabase.matches(a,state));
+    }
 }

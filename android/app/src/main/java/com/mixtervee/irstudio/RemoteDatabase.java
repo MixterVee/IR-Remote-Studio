@@ -46,7 +46,7 @@ final class RemoteDatabase {
     }
     static String categoryName(String raw){
         switch(raw){
-            case "TVs": case "TV": case "Television": return "TV";
+            case "TVs": case "TV": case "Television": case "Televisions": return "TV";
             case "ACs": case "Air_conditioner": return "Air conditioner";
             case "Audio_and_Video_Receivers": case "A_V_receiver": return "A/V receiver";
             case "_Converted_": return "Converted remotes (uncategorized)";
@@ -63,6 +63,50 @@ final class RemoteDatabase {
             }
         }return out;
     }
+    static final String ALL_TYPES="All device types", ALL_BRANDS="All manufacturers", ALL_MODELS="All models";
+    static final class FinderState {
+        String category=ALL_TYPES,brand=ALL_BRANDS,model=ALL_MODELS,query="";
+        int firstVisible=0;
+    }
+    static String compact(String s){return s.toLowerCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{N}]","");}
+    static boolean categoryMatches(Entry e,String category){return ALL_TYPES.equals(category)||e.category.equalsIgnoreCase(category);}
+    static boolean brandMatches(Entry e,String brand){return ALL_BRANDS.equals(brand)||e.brand.equalsIgnoreCase(brand);}
+    static String modelLabel(Entry e){return e.confirmed?"65R6107 — Roku TV (tested)":e.model;}
+    static boolean modelMatches(Entry e,String model){return ALL_MODELS.equals(model)||modelLabel(e).equalsIgnoreCase(model);}
+    static boolean queryMatches(Entry e,String query){
+        String hay=e.searchText();
+        for(String word:query.toLowerCase(Locale.ROOT).trim().split("\\s+")){
+            if(word.isEmpty())continue;
+            if(!hay.contains(word)&&!compact(hay).contains(compact(word)))return false;
+        }
+        return true;
+    }
+    static List<String> manufacturerOptions(List<Entry> entries,String category){
+        TreeSet<String> names=new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+        for(Entry e:entries)if(categoryMatches(e,category))names.add(e.brand);
+        List<String> out=new ArrayList<>();out.add(ALL_BRANDS);out.addAll(names);return out;
+    }
+    static List<String> modelOptions(List<Entry> entries,String category,String brand){
+        List<String> out=new ArrayList<>();out.add(ALL_MODELS);
+        if(ALL_BRANDS.equals(brand))return out;
+        TreeSet<String> names=new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+        for(Entry e:entries)if(categoryMatches(e,category)&&brandMatches(e,brand))names.add(modelLabel(e));
+        out.addAll(names);return out;
+    }
+    static boolean matches(Entry e,FinderState state){
+        return categoryMatches(e,state.category)&&brandMatches(e,state.brand)&&modelMatches(e,state.model)&&queryMatches(e,state.query);
+    }
+    private static void setOptions(Activity host,Spinner spinner,List<String> values,String selected){
+        ArrayAdapter<String> adapter=new ArrayAdapter<>(host,android.R.layout.simple_spinner_item,values);
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        spinner.setAdapter(adapter);
+        int pos=0;for(int i=0;i<values.size();i++)if(values.get(i).equalsIgnoreCase(selected)){pos=i;break;}
+        spinner.setSelection(pos,false);
+    }
+    private static String chosen(Spinner spinner,String fallback){Object value=spinner.getSelectedItem();return value==null?fallback:value.toString();}
+    private static void label(LinearLayout parent,Activity host,String title){
+        TextView label=new TextView(host);label.setText(title);label.setTextSize(12);label.setPadding(0,6,0,0);parent.addView(label);
+    }
     static void show(Activity host,Consumer<IrplusCodec.Remote> onImport,Consumer<String> test){
         List<Entry> all=new ArrayList<>();
         List<String> issues=new ArrayList<>();
@@ -70,23 +114,44 @@ final class RemoteDatabase {
         try{all.addAll(index(host.getAssets().open("community_ir_catalog.txt"),true));}catch(Exception e){issues.add("Community catalog unavailable");}
         if(all.isEmpty()){new AlertDialog.Builder(host).setMessage("Catalogs unavailable.").setPositiveButton("OK",null).show();return;}
         all.sort(Comparator.comparing((Entry e)->!e.confirmed).thenComparing(Entry::title,String.CASE_INSENSITIVE_ORDER).thenComparing(e->e.source));
+        showFinder(host,all,issues,new FinderState(),onImport,test);
+    }
+    private static void showFinder(Activity host,List<Entry> all,List<String> issues,FinderState state,Consumer<IrplusCodec.Remote> onImport,Consumer<String> test){
+        if(host.isFinishing()||host.isDestroyed())return;
         LinearLayout layout=new LinearLayout(host);layout.setOrientation(1);int pad=(int)(16*host.getResources().getDisplayMetrics().density);layout.setPadding(pad,0,pad,0);
-        TextView intro=new TextView(host);intro.setText("Two IR sources · "+all.size()+" indexed files (may overlap)\nBrowse offline; internet required to download. "+String.join(" · ",issues));layout.addView(intro);
-        TreeSet<String> categories=new TreeSet<>();for(Entry e:all)categories.add(e.category);
-        List<String> cats=new ArrayList<>();cats.add("All device types");cats.addAll(categories);
-        Spinner category=new Spinner(host);ArrayAdapter<String> ca=new ArrayAdapter<>(host,android.R.layout.simple_spinner_dropdown_item,cats);category.setAdapter(ca);layout.addView(category);
-        EditText search=new EditText(host);search.setSingleLine(true);search.setHint("Brand or model (optional)");layout.addView(search);
-        TextView status=new TextView(host);layout.addView(status);
+        TextView intro=new TextView(host);intro.setText(all.size()+" indexed profiles · 2 sources · browse offline"+(issues.isEmpty()?"":"\n"+String.join(" · ",issues)));layout.addView(intro);
+        TreeSet<String> categories=new TreeSet<>(String.CASE_INSENSITIVE_ORDER);for(Entry e:all)categories.add(e.category);
+        List<String> cats=new ArrayList<>();cats.add(ALL_TYPES);cats.addAll(categories);
+        label(layout,host,"Device type");Spinner category=new Spinner(host);category.setContentDescription("Device type");layout.addView(category);setOptions(host,category,cats,state.category);
+        label(layout,host,"Manufacturer");Spinner brand=new Spinner(host);brand.setContentDescription("Manufacturer");layout.addView(brand);setOptions(host,brand,manufacturerOptions(all,state.category),state.brand);
+        label(layout,host,"Model / remote number");Spinner model=new Spinner(host);model.setContentDescription("Model or remote number");layout.addView(model);setOptions(host,model,modelOptions(all,state.category,state.brand),state.model);model.setEnabled(!ALL_BRANDS.equals(state.brand));
+        EditText search=new EditText(host);search.setSingleLine(true);search.setHint("Search model, brand or keyword");search.setText(state.query);layout.addView(search);
+        LinearLayout controls=new LinearLayout(host);controls.setGravity(Gravity.CENTER_VERTICAL);
+        TextView status=new TextView(host);controls.addView(status,new LinearLayout.LayoutParams(0,-2,1));
+        Button reset=new Button(host);reset.setText("Reset");reset.setAllCaps(false);controls.addView(reset);layout.addView(controls);
         ListView list=new ListView(host);layout.addView(list,new LinearLayout.LayoutParams(-1,0,1));
-        List<Entry> visible=new ArrayList<>();ArrayAdapter<String> rows=new ArrayAdapter<>(host,android.R.layout.simple_list_item_1,new ArrayList<>());list.setAdapter(rows);
-        Runnable filter=()->{String q=search.getText().toString().trim().toLowerCase(Locale.ROOT);String cat=(String)category.getSelectedItem();visible.clear();rows.clear();int count=0;
-            for(Entry e:all){if(category.getSelectedItemPosition()!=0&&!e.category.equals(cat))continue;String hay=e.searchText();boolean match=true;for(String word:q.split("\\s+"))if(!hay.contains(word)){match=false;break;}if(!match)continue;count++;if(visible.size()<250){visible.add(e);rows.add(e.title()+(e.confirmed?" · tested on 65R6107":"")+"\n"+e.category+" · "+e.source);}}
-            status.setText(count+" matches"+(count>250?" · showing first 250; narrow search":""));rows.notifyDataSetChanged();};
-        AlertDialog dialog=new AlertDialog.Builder(host).setTitle("Remote Library").setView(layout).setNeutralButton("Source / license",(d,w)->notice(host)).setNegativeButton("Close",null).create();
-        list.setOnItemClickListener((parent,view,pos,id)->{Entry e=visible.get(pos);dialog.dismiss();download(host,e,onImport,test);});
-        search.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int st,int c,int a){}public void onTextChanged(CharSequence s,int st,int b,int c){filter.run();}public void afterTextChanged(Editable e){}});
-        category.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){public void onItemSelected(AdapterView<?> p,View v,int position,long id){filter.run();}public void onNothingSelected(AdapterView<?> p){}});
-        dialog.show();dialog.getWindow().setLayout(-1,(int)(host.getResources().getDisplayMetrics().heightPixels*.85));filter.run();
+        List<Entry> visible=new ArrayList<>();ArrayAdapter<String> rows=new ArrayAdapter<>(host,android.R.layout.simple_list_item_1,new ArrayList<>());rows.setNotifyOnChange(false);list.setAdapter(rows);
+        Runnable filter=()->{
+            visible.clear();rows.clear();int count=0;
+            for(Entry e:all){if(!matches(e,state))continue;count++;if(visible.size()<250){visible.add(e);rows.add(e.confirmed?"Hisense 65R6107 — Roku TV (tested)\n"+e.source:e.title()+"\n"+e.category+" · "+e.source);}}
+            status.setText(count+" matches"+(count>250?" · refine filters":count==0?" · try All models/types":""));rows.notifyDataSetChanged();
+        };
+        Runnable updateModels=()->{setOptions(host,model,modelOptions(all,state.category,state.brand),state.model);model.setEnabled(!ALL_BRANDS.equals(state.brand));};
+        Runnable updateBrands=()->{setOptions(host,brand,manufacturerOptions(all,state.category),state.brand);updateModels.run();};
+        AlertDialog dialog=new AlertDialog.Builder(host).setTitle("Remote Finder").setView(layout).setNeutralButton("Sources",(d,w)->notice(host)).setNegativeButton("Close",null).create();
+        Runnable back=()->showFinder(host,all,issues,state,onImport,test);
+        list.setOnItemClickListener((parent,view,pos,id)->{if(pos>=visible.size())return;Entry e=visible.get(pos);state.firstVisible=list.getFirstVisiblePosition();dialog.dismiss();download(host,e,onImport,test,back);});
+        search.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int st,int c,int a){}public void onTextChanged(CharSequence s,int st,int b,int c){state.query=s.toString();state.firstVisible=0;filter.run();list.setSelection(0);}public void afterTextChanged(Editable e){}});
+        category.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){public void onItemSelected(AdapterView<?> p,View v,int position,long id){String next=chosen(category,ALL_TYPES);if(next.equals(state.category))return;state.category=next;state.brand=ALL_BRANDS;state.model=ALL_MODELS;state.firstVisible=0;updateBrands.run();filter.run();list.setSelection(0);}public void onNothingSelected(AdapterView<?> p){}});
+        brand.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){public void onItemSelected(AdapterView<?> p,View v,int position,long id){String next=chosen(brand,ALL_BRANDS);if(next.equals(state.brand))return;state.brand=next;state.model=ALL_MODELS;state.firstVisible=0;updateModels.run();filter.run();list.setSelection(0);}public void onNothingSelected(AdapterView<?> p){}});
+        model.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){public void onItemSelected(AdapterView<?> p,View v,int position,long id){String next=chosen(model,ALL_MODELS);if(next.equals(state.model))return;state.model=next;state.firstVisible=0;filter.run();list.setSelection(0);}public void onNothingSelected(AdapterView<?> p){}});
+        reset.setOnClickListener(v->{state.category=ALL_TYPES;state.brand=ALL_BRANDS;state.model=ALL_MODELS;state.query="";state.firstVisible=0;category.setSelection(0);updateBrands.run();search.setText("");filter.run();list.setSelection(0);});
+        // Keep finder open when reading source information.
+        dialog.show();dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v->notice(host));
+        dialog.getWindow().setLayout(-1,(int)(host.getResources().getDisplayMetrics().heightPixels*.9));
+        dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN|WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        layout.setFocusableInTouchMode(true);layout.requestFocus();
+        filter.run();list.setSelection(state.firstVisible);
     }
     static void notice(Activity host){
         String license="MIT · Copyright (c) Flipper Zero";
@@ -95,7 +160,7 @@ final class RemoteDatabase {
         try(InputStream in=host.getAssets().open("community_ir_LICENSE.txt")){ByteArrayOutputStream out=new ByteArrayOutputStream();byte[] buf=new byte[2048];for(int n;(n=in.read(buf))!=-1;)out.write(buf,0,n);communityLicense=out.toString("UTF-8");}catch(Exception ignored){}
         new AlertDialog.Builder(host).setTitle("IR database sources").setMessage("Official Flipper IRDB\nhttps://github.com/flipperdevices/IRDB\nSnapshot: "+REV+"\n\n"+license+"\n\nCommunity Flipper-IRDB\nhttps://github.com/Lucaslhm/Flipper-IRDB\nSnapshot: "+COMMUNITY_REV+"\n\n"+communityLicense).setPositiveButton("OK",null).show();
     }
-    private static void download(Activity host,Entry entry,Consumer<IrplusCodec.Remote> onImport,Consumer<String> test){
+    private static void download(Activity host,Entry entry,Consumer<IrplusCodec.Remote> onImport,Consumer<String> test,Runnable back){
         ProgressDialog progress=ProgressDialog.show(host,"Downloading remote",entry.title(),true,false);
         new Thread(()->{HttpURLConnection conn=null;try{
             StringBuilder path=new StringBuilder();for(String seg:entry.path.split("/")){if(path.length()>0)path.append('/');path.append(Uri.encode(seg));}
@@ -103,10 +168,10 @@ final class RemoteDatabase {
             if(conn.getResponseCode()!=200)throw new IOException("HTTP "+conn.getResponseCode());
             ByteArrayOutputStream out=new ByteArrayOutputStream();try(InputStream in=conn.getInputStream()){byte[] buf=new byte[8192];for(int n;(n=in.read(buf))!=-1;){if(out.size()+n>2_000_000)throw new IOException("Remote too large");out.write(buf,0,n);}}
             IrplusCodec.Remote remote=FlipperIrCodec.read(out.toString("UTF-8"),entry.brand,entry.confirmed?"Roku TV (65R6107 tested)":entry.model);
-            host.runOnUiThread(()->{if(host.isDestroyed()||host.isFinishing())return;progress.dismiss();preview(host,remote,onImport,test);});
-        }catch(Exception e){host.runOnUiThread(()->{if(host.isDestroyed()||host.isFinishing())return;progress.dismiss();new AlertDialog.Builder(host).setTitle("Download failed").setMessage(e.getMessage()).setPositiveButton("Back to library",(d,w)->show(host,onImport,test)).setNegativeButton("Close",null).show();});}finally{if(conn!=null)conn.disconnect();}},"IRDB-download").start();
+            host.runOnUiThread(()->{if(host.isDestroyed()||host.isFinishing())return;progress.dismiss();preview(host,remote,onImport,test,back);});
+        }catch(Exception e){host.runOnUiThread(()->{if(host.isDestroyed()||host.isFinishing())return;progress.dismiss();new AlertDialog.Builder(host).setTitle("Download failed").setMessage(e.getMessage()).setPositiveButton("Back to library",(d,w)->back.run()).setNegativeButton("Close",null).show();});}finally{if(conn!=null)conn.disconnect();}},"IRDB-download").start();
     }
-    private static void preview(Activity host,IrplusCodec.Remote remote,Consumer<IrplusCodec.Remote> onImport,Consumer<String> test){
+    private static void preview(Activity host,IrplusCodec.Remote remote,Consumer<IrplusCodec.Remote> onImport,Consumer<String> test,Runnable back){
         int count=0;for(IrplusCodec.Item i:remote.items)if(!i.prontoHex.isEmpty())count++;
         LinearLayout panel=new LinearLayout(host);panel.setOrientation(1);
         TextView summary=new TextView(host);summary.setPadding(24,12,24,12);summary.setText(count+" compatible / "+remote.items.size()+" buttons. Tap a compatible button to test using the selected IR transmitter (automatic, phone or USB). Unsupported buttons are retained without a signal.");panel.addView(summary);
@@ -114,7 +179,7 @@ final class RemoteDatabase {
         List<String> names=new ArrayList<>();for(IrplusCodec.Item i:remote.items)names.add(i.label+(i.prontoHex.isEmpty()?" · needs capture":" · test"));
         list.setAdapter(new ArrayAdapter<>(host,android.R.layout.simple_list_item_1,names));
         list.setOnItemClickListener((p,v,pos,id)->{String signal=remote.items.get(pos).prontoHex;if(signal.isEmpty())Toast.makeText(host,"Unsupported or invalid signal",Toast.LENGTH_SHORT).show();else test.accept(signal);});
-        AlertDialog dialog=new AlertDialog.Builder(host).setTitle(remote.displayName()).setView(panel).setPositiveButton("Import remote",(d,w)->onImport.accept(remote)).setNeutralButton("Back",(d,w)->show(host,onImport,test)).setNegativeButton("Cancel",null).create();
-        dialog.show();dialog.getWindow().setLayout(-1,(int)(host.getResources().getDisplayMetrics().heightPixels*.8));dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(count>0);
+        AlertDialog dialog=new AlertDialog.Builder(host).setTitle(remote.displayName()).setView(panel).setPositiveButton("Import remote",(d,w)->onImport.accept(remote)).setNeutralButton("Back",(d,w)->back.run()).setNegativeButton("Cancel",(d,w)->back.run()).create();
+        dialog.show();dialog.getWindow().setLayout(-1,(int)(host.getResources().getDisplayMetrics().heightPixels*.8));dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(count>0);dialog.setOnCancelListener(d->back.run());
     }
 }
