@@ -12,29 +12,26 @@ ids=['textured-rubber','leather','wood-grain','vintage-bakelite','smoked-glass',
 names=['body','key0','key1','key2','key3','red','pad','ok']
 if not pack.is_file():
     raise SystemExit('Missing reference art package: upload irrs-reference-art-v0.9.1.zip to android/reference/')
+# Text-free crop from the approved Fosman Bakelite artwork, encoded as WebP.
+BAKELITE_REFERENCE = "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"
 def bakelite_body(data):
-    """Keep reference pigments and fine resin detail, remove recurring large motif."""
-    im=Image.open(io.BytesIO(data)).convert('RGB')
-    w,h=im.size
-    original=np.asarray(im,dtype=np.float32)
-    smooth=np.asarray(im.filter(ImageFilter.GaussianBlur(14)),dtype=np.float32)
-    residual=original-smooth
-    rng=np.random.default_rng(925012)
-    def field(nx,ny):
-        return np.asarray(Image.fromarray(rng.random((ny,nx),dtype=np.float32),mode='F').resize((w,h),Image.Resampling.BICUBIC))
-    broad=.60*field(4,6)+.26*field(9,13)+.14*field(22,33)
-    fold=field(7,11)-.5
-    # One continuous non-periodic resin volume: sparse warm patches of different
-    # size and irregular density, not a copy of the repeated diagonal cloud.
-    t=np.clip((broad+.10*fold-.30)/.58,0,1)
-    t=t*t*(3-2*t)
-    lo=np.percentile(original.reshape(-1,3),18,axis=0)
-    hi=np.percentile(original.reshape(-1,3),93,axis=0)
-    surface=lo+(hi-lo)*t[...,None]
-    surface+=residual*(.18+.30*t[...,None])
+    original=Image.open(io.BytesIO(data)).convert('RGB')
+    w,h=original.size
+    art=Image.open(io.BytesIO(base64.b64decode(BAKELITE_REFERENCE,validate=True))).convert('RGB')
+    assert art.size==(240,426)
+    art=np.asarray(art.resize((w,h),Image.Resampling.LANCZOS),dtype=np.float32)
+    # Preserve the large, non-repeating swirls. Add only fine resin detail
+    # from the old body, not its repeating low-frequency motifs.
+    detail=np.asarray(original,dtype=np.float32)-np.asarray(original.filter(ImageFilter.GaussianBlur(3)),dtype=np.float32)
+    surface=art*np.array([1.20,1.15,1.0],dtype=np.float32)+np.array([14,8,4],dtype=np.float32)+.22*detail
     out=Image.fromarray(np.uint8(np.clip(surface,0,255)),'RGB')
     b=io.BytesIO();out.save(b,format='WEBP',quality=92,method=4)
-    return b.getvalue()
+    encoded=b.getvalue()
+    decoded=np.asarray(Image.open(io.BytesIO(encoded)).convert('RGB'),dtype=np.float32)
+    red=decoded[:,:,0]; lum=decoded@np.array([.2126,.7152,.0722])
+    assert np.median(red)>60 and np.percentile(red,95)-np.percentile(red,5)>35 and np.median(lum)>18, 'Bakelite artwork became too dark or flat'
+    print('Bakelite body: median red',float(np.median(red)),'luminance',float(np.median(lum)),flush=True)
+    return encoded
 
 css=['/* BEGIN REFERENCE ART */']
 with zipfile.ZipFile(pack) as z:
@@ -56,6 +53,7 @@ with zipfile.ZipFile(pack) as z:
 selector='.phone[data-material]:not([data-material=none])[data-material]:is('+','.join(f'[data-material="{id}"]' for id in ids)+')'
 P=selector
 css.append(P+'{background-image:var(--ref-body);background-size:cover;background-position:center;background-repeat:no-repeat;}')
+css.append(P+'[data-material="vintage-bakelite"]{background-color:#3a1008;background-image:var(--ref-body);background-size:cover;background-position:center;background-repeat:no-repeat;}')
 # use existing real buttons as the foreground, not screenshots or image maps.
 css.append(P+''' :is(.key[data-color=default],.rock){
  --reference-key:var(--ref-key0);

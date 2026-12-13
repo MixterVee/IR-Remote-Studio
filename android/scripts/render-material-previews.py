@@ -82,4 +82,17 @@ with tempfile.TemporaryDirectory() as td:
                 expected=float(np.median(body @ np.array([.2126,.7152,.0722])))
                 threshold=max(8,min(threshold,expected*.45))
             assert np.median(lum)>threshold, (material,'rendered body is nearly black',float(np.median(lum)))
+        if material=='vintage-bakelite' and ref_art:
+            # A sparse HDMI switch exposes body artwork that dense remotes hide.
+            sparse=dict(data,name='Fosman HDMI 5-in-1 Switch',items=[dict(id=i+1,label=x,learned=True,space=False,span=6) for i,x in enumerate(['1','2','3','4','5','Up','Down'])])
+            sparse_stub=stub.replace(json.dumps(data),json.dumps(sparse),1)
+            sparse_path=td/'bakelite-sparse.html'
+            sparse_path.write_text(html.replace('<script>',sparse_stub+'<script>',1).replace('</body>',check+'</body>'))
+            sparse_target=out/'vintage-bakelite-sparse.png'
+            subprocess.run(base+['--screenshot='+str(sparse_target),sparse_path.as_uri()],check=True,stderr=subprocess.DEVNULL,timeout=90)
+            frame=np.asarray(Image.open(sparse_target).convert('RGB'),dtype=np.float32)
+            hh,ww=frame.shape[:2]
+            region=frame[int(hh*.58):int(hh*.88),int(ww*.08):int(ww*.92)]
+            red=region[:,:,0]; warm=red-region[:,:,1]
+            assert np.median(red)>35 and np.median(warm)>20 and np.percentile(red,95)-np.percentile(red,5)>12, 'Bakelite background missing or flattened in real renderer'
         print('Rendered '+material,flush=True)
