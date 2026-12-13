@@ -23,6 +23,16 @@ with tempfile.TemporaryDirectory() as td:
     maps=re.findall(r'--material-map:url\("(data:image/webp;base64,[^"]+)"\)',html)
     assert len(maps)==26 and len(set(maps))==26, 'Missing distinct material maps'
     images+=maps
+    # Decode actual compressed maps and verify the two known visual regressions.
+    from PIL import Image
+    import numpy as np, io, base64
+    for material,src in zip(ids,maps):
+        im=Image.open(io.BytesIO(base64.b64decode(src.split(',',1)[1]))).convert('RGB')
+        assert im.size==(720,1280), material
+        a=np.asarray(im,dtype=np.float32)
+        lum=a @ np.array([.2126,.7152,.0722])
+        if material in {'leather','carbon-fibre'}:
+            assert np.median(lum)>55 and np.std(lum)>5, (material,'decoded texture too dark or flat')
     # Verify each sprite once, independently of the WebView render.
     import base64
     for src in sprites:
@@ -41,4 +51,11 @@ with tempfile.TemporaryDirectory() as td:
         target=out/(material+'.png')
         subprocess.run(base+['--screenshot='+str(target),p.as_uri()],check=True,stderr=subprocess.DEVNULL,timeout=90)
         assert target.exists() and target.stat().st_size>10000,material
+        if material in {'leather','carbon-fibre'}:
+            frame=np.asarray(Image.open(target).convert('RGB'),dtype=np.float32)
+            h,w=frame.shape[:2]
+            # Unobstructed left body margin, not text or highlights.
+            margin=frame[int(h*.20):int(h*.85),:max(4,int(w*.025))]
+            lum=margin @ np.array([.2126,.7152,.0722])
+            assert np.median(lum)>30, (material,'rendered body is nearly black',float(np.median(lum)))
         print('Rendered '+material,flush=True)

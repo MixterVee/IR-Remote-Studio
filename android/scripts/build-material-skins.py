@@ -26,7 +26,7 @@ def tex(id):
 
 # A single non-periodic portrait surface for each material. Detail is generated
 # in world coordinates, not from small repeating tiles or stretched button crops.
-from PIL import ImageDraw, ImageFilter
+from PIL import ImageDraw, ImageFilter, ImageOps
 W,H=720,1280
 Y,X=np.mgrid[0:H,0:W].astype(np.float32)
 XX=X/W; YY=Y/H
@@ -36,11 +36,12 @@ def field(rng,nx,ny):
 def fbm(rng,scales):
     return sum(w*(field(rng,nx,ny)-.5) for nx,ny,w in scales)
 def palette(v,stops):
-    q=np.clip(v,0,1)*(len(stops)-1)
+    q=np.clip(np.nan_to_num(v,nan=.5,posinf=1,neginf=0),0,1)*(len(stops)-1)
     p=np.asarray([tuple(int(c[i:i+2],16) for i in (0,2,4)) for c in stops],dtype=np.float32)
     i=np.minimum(q.astype(np.int32),len(stops)-2)
     return p[i]*(1-(q-i))[...,None]+p[i+1]*(q-i)[...,None]
 def image_rgb(a):
+    if not np.isfinite(a).all(): raise ValueError('Non-finite material pixels')
     return Image.fromarray(np.uint8(np.clip(a,0,255)),'RGB')
 def material_map(id,source,index):
     rng=np.random.default_rng(8719+index*713)
@@ -48,24 +49,32 @@ def material_map(id,source,index):
     fine=rng.normal(0,1,(H,W)).astype(np.float32)
     mid=fbm(rng,[(18,32,.55),(45,75,.30),(110,190,.15)])
     if id=='wood-grain':
-        # Curving growth rings, long axial grain, fine vessels; no periodic tile.
-        warp=fbm(rng,[(4,3,1),(9,6,.35),(18,10,.12)])
-        u=XX*28+5.6*warp+1.7*np.sin(YY*2.9+XX*3.7)+.6*np.sin(YY*7.1+XX*2.1)
-        w=np.sin(u*3.9+.7*np.sin(u*1.1))
-        vessels=np.exp(-((np.sin(u*8.7+.4*mid))/.14)**2)
-        strand=field(rng,220,10)-.5
-        v=.51+.25*macro+.18*w+.20*strand+.075*mid-.105*vessels+.013*fine
-        a=palette(v,['2b1309','673416','986033','ce9556','e7bb80'])
+        # Long irregular grain: growth-ring spacing is non-periodic and follows
+        # slowly changing longitudinal fibres instead of parallel sine stripes.
+        warp=fbm(rng,[(3,3,.72),(7,4,.20),(13,7,.08)])
+        u=np.clip(XX+.10*warp+.026*np.sin(YY*3.4+XX*3)+.012*np.sin(YY*7.3+XX*4),0,1)
+        coords=np.linspace(0,1,3600)
+        spacing=np.cumsum(rng.uniform(.35,1.65,150)); spacing=(spacing-spacing[0])/(spacing[-1]-spacing[0])
+        widths=rng.uniform(.0007,.004,150)
+        trace=np.zeros_like(coords)
+        for pos,wd,amp in zip(spacing,widths,rng.uniform(.12,.65,150)):
+            trace-=amp*np.exp(-((coords-pos)/wd)**2)
+        trace=np.clip(trace,-1.2,0)
+        vessels=np.interp(u,coords,trace)
+        stripe=field(rng,170,5)-.5
+        drift=field(rng,27,4)-.5
+        v=.57+.28*macro+.10*drift+.14*stripe+.20*vessels+.036*mid+.011*fine
+        a=palette(v,['28160d','50301c','815035','b17c4f','d0a16d'])
     elif id=='vintage-bakelite':
         # Warm translucent resin with irregular swirls on multiple scales.
         n=fbm(rng,[(5,8,.67),(14,22,.27),(32,53,.14),(85,140,.05)])
         warp=field(rng,6,9)-.5
         veins=np.sin(YY*19+XX*9+21*n+4*warp)
-        v=.40+.58*n+.25*macro+.095*veins+.04*mid+.012*fine
-        a=palette(v,['190604','42120d','8b3220','bd6135','e6a76a'])
+        v=.48+.35*n+.19*macro+.035*veins+.045*mid+.009*fine
+        a=palette(v,['210906','45170d','7c351b','a6552a','d58b52'])
     elif id=='leather':
         # Irregular cell boundaries from jittered Voronoi sites, not repeated dots.
-        cell=15; gx=np.floor(X/cell).astype(int); gy=np.floor(Y/cell).astype(int)
+        cell=10; gx=np.floor(X/cell).astype(int); gy=np.floor(Y/cell).astype(int)
         nh=int(np.ceil(H/cell))+5; nw=int(np.ceil(W/cell))+5
         jx=rng.uniform(.13,.87,(nh,nw)); jy=rng.uniform(.13,.87,(nh,nw))
         values=rng.random((nh,nw))
@@ -79,22 +88,28 @@ def material_map(id,source,index):
                 second=np.where(better,first,np.minimum(second,d))
                 grain=np.where(better,values[iy,ix],grain)
                 first=np.minimum(first,d)
-        crease=np.exp(-((np.sqrt(second)-np.sqrt(first))/.9)**2)
-        v=.50+.29*macro+.07*(grain-.5)-.17*crease+.047*mid+.024*fine
-        a=palette(v,['130b07','2b1b12','563a26','805a3e','ae845d'])
+        dist=np.sqrt(second)-np.sqrt(first)
+        crease=np.exp(-(dist/.70)**2)
+        ridge=np.exp(-((dist-1.3)/.8)**2)
+        pores=field(rng,230,380)-.5
+        v=.63+.22*macro+.14*(grain-.5)-.22*crease+.095*ridge+.09*mid+.038*pores+.013*fine
+        a=palette(v,['24160e','493121','704e35','987355','c5a080'])
     elif id=='textured-rubber':
-        v=.50+.15*macro+.20*mid+.035*fine
-        a=palette(v,['131719','22282b','394145','535d61'])
+        micro=field(rng,245,410)-.5
+        pores=np.clip((micro-.13)*2.5,0,1)
+        v=.58+.12*macro+.12*mid+.19*micro-.10*pores+.024*fine
+        a=palette(v,['192126','2f383d','505b60','69777d'])
     elif id=='carbon-fibre':
-        # Actual twill has repeating microscopic weave; avoid a repeating macro tile.
-        u=(X+Y)/9; v=(X-Y)/9
+        # Fine 2x2 twill bundles; filament relief and a broad directional sheen.
+        u=(X+Y)/8.0; v=(X-Y)/8.0
         over=(np.mod(np.floor(u)-np.floor(v),4)<2)
         cross=np.where(over,np.mod(u,1),np.mod(v,1))
         along=np.where(over,v,u)
-        threads=np.cos(along*np.pi*8)
-        profile=np.sin(np.pi*cross)**.5
-        z=.36+.21*profile+.075*over+.044*threads+.16*macro+.012*fine
-        a=palette(z,['070a0c','1a2228','46535c','79868d'])
+        profile=np.sqrt(np.maximum(0,np.sin(np.pi*cross)))
+        filaments=.5+.5*np.cos(2*np.pi*(cross*4+.045*np.sin(along*.8)))
+        seam=np.exp(-((cross-.04)/.09)**2)+np.exp(-((cross-.96)/.09)**2)
+        z=.34+.25*profile+.12*over+.085*filaments-.095*seam+.12*macro+.014*fine
+        a=palette(z,['10171c','28353c','596970','8e9da4'])
     elif id=='forged-carbon':
         # Individually placed angular elongated chopped fibre bundles.
         im=image_rgb(palette(.39+.28*macro+.06*mid,['080b0d','182128','38434b','77848b']))
@@ -131,7 +146,7 @@ def material_map(id,source,index):
         q=XX+.36*YY
         soft=np.exp(-((q-.30)/.17)**2)
         streak=np.exp(-((q-.36)/.025)**2)
-        v=.22+.32*soft+.095*streak+.10*macro+.006*fine
+        v=.26+.32*soft+.12*streak+.08*macro+.006*fine
         a=palette(v,['05090d','15232e','384c5c','819ba9'] if id=='smoked-glass' else ['020305','0b0f15','28313b','626f7a'])
     elif id in {'holographic-metal','pearlescent'}:
         # Subtle, low-frequency spectral reflection; no rainbow stripes.
@@ -157,10 +172,23 @@ def material_map(id,source,index):
         else:
             delta=.23*macro+.15*lines+.06*micro+.014*fine+broad
         a=mean[None,None,:]*(1+delta[...,None]*1.5)+delta[...,None]*18
-    return image_rgb(a)
+    # Guard both luminance and fine texture before encoding. The previous build
+    # accepted any decodable bitmap, including a nearly black one.
+    if not np.isfinite(a).all():
+        raise ValueError('Non-finite surface: '+id)
+    if id in {'leather','carbon-fibre'}:
+        lum=a @ np.array([.2126,.7152,.0722])
+        a=a*max(1,65/max(1,float(np.median(lum))))
+    result=image_rgb(a)
+    pixels=np.asarray(result,dtype=np.float32)
+    lum=pixels @ np.array([.2126,.7152,.0722])
+    if id in {'leather','carbon-fibre'}:
+        assert np.median(lum)>=60 and np.std(lum)>=7, (id,float(np.median(lum)),float(np.std(lum)))
+    print('Surface',id,'median',round(float(np.median(lum)),1),'std',round(float(np.std(lum)),1),flush=True)
+    return result
 
 def surface_uri(img):
-    b=io.BytesIO(); img.save(b,format='WEBP',quality=86,method=4)
+    b=io.BytesIO(); img.save(b,format='WEBP',quality=91,method=4)
     return 'url("data:image/webp;base64,'+base64.b64encode(b.getvalue()).decode()+'")'
 
 def lighting_sprite(id,circle=False,pressed=False):
@@ -172,32 +200,37 @@ def lighting_sprite(id,circle=False,pressed=False):
     qx=np.abs(x-cx)-(cx-r); qy=np.abs(y-cy)-(cy-r)
     d=-(np.hypot(np.maximum(qx,0),np.maximum(qy,0))+np.minimum(np.maximum(qx,qy),0)-r)
     mask=np.clip(d+.5,0,1)
-    gloss=.79 if id in polished else .14 if id in matte else .42
+    gloss=.88 if id in polished else .24 if id in matte else .56
+    if id=='carbon-fibre': gloss=.64
     if id in {'smoked-glass','piano-black','vintage-bakelite'}: gloss=.94
     # Narrow chamfer with an almost flat circular face: no inflated doughnut.
-    bevel=5.5 if circle else 7.5
+    bevel=8.5 if circle else 11.5
     u=np.clip(d/bevel,0,1)
     top=np.clip(.56-y/h+.48*(.5-x/w),0,1)
     bottom=np.clip(y/h-.42+.37*(x/w-.5),0,1)
     rim=np.exp(-((d-1.6)/.95)**2)
     edge=np.exp(-((d-4)/1.7)**2)
-    hi=(.17+.64*gloss)*rim*top+(.035+.20*gloss)*rim*bottom+.14*gloss*edge*top
-    shade=(.20+.17*gloss)*(1-u)*(.42+.58*bottom)+.045*bottom
+    hi=(.20+.82*gloss)*rim*top+(.055+.35*gloss)*rim*bottom+.24*gloss*edge*top
+    chamfer=np.exp(-((d-5.4)/2.4)**2)
+    hi+=.24*gloss*chamfer*np.clip(.9-y/h-x/w*.2,0,1)
+    shade=(.25+.22*gloss)*(1-u)*(.42+.58*bottom)+.11*bottom
+    shade+=.13*chamfer*bottom
+
     # The interior of a metal disc receives angular illumination and fine
     # machining detail, but its base material is not replaced by a smooth blob.
     if circle and id in metal:
         rr=np.hypot(x-cx,y-cy); th=np.arctan2(y-cy,x-cx)
         angle=.5+.5*np.cos(2*(th+.65))
-        hi+=u*(.14*angle+.025*(np.sin(rr*5.1)*.5+.5))
-        shade+=u*.105*(1-angle)
+        hi+=u*(.28*angle+.028*(np.sin(rr*5.1)*.5+.5))
+        shade+=u*.21*(1-angle)
     elif id in {'smoked-glass','piano-black','vintage-bakelite','black-marble'}:
         q=x/w+.42*y/h
         band=np.exp(-((q-.30)/.21)**2)
         boundary=np.exp(-((q-.31)/.024)**2)*np.clip(1-y/h,0,1)
-        hi+=gloss*(.16*band+.065*boundary)*u
-        shade+=.12*np.clip(q-.55,0,1)*u
+        hi+=gloss*(.30*band+.12*boundary)*u
+        shade+=.24*np.clip(q-.55,0,1)*u
     else:
-        hi+=gloss*.10*np.exp(-((x/w+.23*y/h-.27)/.22)**2)*u
+        hi+=(.06+gloss*.19)*np.exp(-((x/w+.23*y/h-.27)/.22)**2)*u
     if pressed:
         hi*=.44; shade=np.minimum(.7,shade+.19*u)
     hi=np.clip(hi,0,.78)*mask; shade=np.clip(shade,0,.65)*mask
@@ -270,13 +303,21 @@ for index,id in enumerate(ids):
     im=tex(id); selector=f'.phone[data-material="{id}"]'
     world=material_map(id,im,index)
     assert world.size==(W,H)
-    css.append(selector+f',.remote-picker[data-app-finish="{id}"],.material-sample[data-finish="{id}"]'+'{--material-map:'+surface_uri(world)+';}')
+    if id in polished:
+        shine='linear-gradient(135deg,#ffffff40 0%,#ffffff20 15%,#ffffff03 37%,#00000021 72%,#0000004a 100%)'
+    elif id in matte:
+        shine='linear-gradient(145deg,#ffffff1c,transparent 38%,#00000033 100%)'
+    else:
+        shine='linear-gradient(120deg,#ffffff30 0%,#ffffff10 23%,transparent 46%,#0000003b 100%)'
+    if id in light:
+        shine='linear-gradient(125deg,#ffffff32,transparent 42%,#00000023 100%)'
+    css.append(selector+f',.remote-picker[data-app-finish="{id}"],.material-sample[data-finish="{id}"]'+'{--material-map:'+surface_uri(world)+';--face-light:'+shine+';}')
     names={'key':lighting_sprite(id),'key-down':lighting_sprite(id,pressed=True),'round':lighting_sprite(id,circle=True),'round-down':lighting_sprite(id,circle=True,pressed=True),'red':skin(id,im,red=True),'red-down':skin(id,im,red=True,pressed=True)}
     css.append(selector+'{'+''.join('--skin-'+k+':'+uri(v)+';' for k,v in names.items())+'}')
 css.append('''
 /* Full-height material image: one continuous surface, no repeating tiles. */
 .phone[data-material]:not([data-material=none]){
- background-image:radial-gradient(ellipse at 20% 5%,#ffffff0a,transparent 60%),var(--material-map);
+ background-image:linear-gradient(155deg,#0000000d,#00000032),var(--material-map);
  background-size:100% 100%,cover;background-position:center,center;background-repeat:no-repeat;
 }
 .material-sample[data-finish]:not([data-finish=auto]){
@@ -290,22 +331,22 @@ css.append('''
 .phone[data-material]:not([data-material=none]) .key[data-color=default],
 .phone[data-material]:not([data-material=none]) .rock{
  --face:var(--skin-key);--down:var(--skin-key-down);
- background-image:var(--material-map);background-size:max(100%,520px) max(100%,920px);background-position:var(--patch-x,37%) var(--patch-y,62%);background-repeat:no-repeat;
+ background-image:var(--face-light),var(--material-map);background-size:100% 100%,max(100%,520px) max(100%,920px);background-position:center,var(--patch-x,37%) var(--patch-y,62%);background-repeat:no-repeat;
  border-color:transparent;border-image-source:var(--face);border-image-slice:28 fill;border-image-width:15px;border-image-repeat:stretch;
- box-shadow:0 calc(var(--depth)*.50) 2px #0008,0 calc(var(--lift)*.62) calc(2px + var(--lift)) #0006;
+ box-shadow:0 calc(var(--depth)*.75) 1px #0009,0 calc(var(--lift)*.85) calc(2px + var(--lift)) #0007;
 }
 .phone[data-material]:not([data-material=none]) .key[data-color=default][data-shape=square]{border-image-width:5px}
 .phone[data-material]:not([data-material=none]) .key[data-color=default][data-shape=pill]{
- border-image:none;background-image:var(--face),var(--material-map);background-size:100% 100%,max(100%,520px) max(100%,920px);background-position:center,var(--patch-x,37%) var(--patch-y,62%);
+ border-image:none;background-image:var(--face),var(--face-light),var(--material-map);background-size:100% 100%,100% 100%,max(100%,520px) max(100%,920px);background-position:center,center,var(--patch-x,37%) var(--patch-y,62%);
 }
 .phone[data-material]:not([data-material=none]) .pad,
 .phone[data-material]:not([data-material=none]) .ok,
 .phone[data-material]:not([data-material=none]) .key[data-color=default][data-shape=round]{
  border-image:none;background-image:var(--skin-round),var(--material-map);background-size:100% 100%,max(100%,520px) max(100%,920px);background-position:center,var(--patch-x,23%) var(--patch-y,41%);background-repeat:no-repeat;border-color:transparent;
- box-shadow:0 calc(var(--depth)*.47) 2px #0009,0 calc(var(--lift)*.64) calc(2px + var(--lift)) #0006;
+ box-shadow:0 calc(var(--depth)*.68) 2px #0009,0 calc(var(--lift)*.83) calc(2px + var(--lift)) #0007;
 }
-.phone[data-material]:not([data-material=none]) .ok{box-shadow:0 2px 2px #000a,0 0 0 1px #0007}
-.phone[data-material]:not([data-material=none]) .key[data-color=default]:is(:active,.pressed){background-image:var(--material-map);background-size:max(100%,520px) max(100%,920px);background-position:var(--patch-x,37%) var(--patch-y,62%);background-repeat:no-repeat;border-image-source:var(--down);transform:translateY(calc(var(--depth)*.55));box-shadow:0 1px 2px #0008}
+ .phone[data-material]:not([data-material=none]) .ok{background-image:var(--skin-round),linear-gradient(#0002,#0003),var(--material-map);background-size:100% 100%,100% 100%,max(100%,520px) max(100%,920px);background-position:center,center,var(--patch-x,23%) var(--patch-y,41%);box-shadow:0 3px 3px #000a,0 0 0 1px #0007}
+.phone[data-material]:not([data-material=none]) .key[data-color=default]:is(:active,.pressed){background-image:var(--face-light),var(--material-map);background-size:100% 100%,max(100%,520px) max(100%,920px);background-position:center,var(--patch-x,37%) var(--patch-y,62%);background-repeat:no-repeat;border-image-source:var(--down);transform:translateY(calc(var(--depth)*.55));box-shadow:0 1px 2px #0008}
 .phone[data-material]:not([data-material=none]) .key[data-color=default][data-shape=pill]:is(:active,.pressed){border-image:none;background-image:var(--down),var(--material-map);background-size:100% 100%,max(100%,520px) max(100%,920px);background-position:center,var(--patch-x,37%) var(--patch-y,62%)}
 .phone[data-material]:not([data-material=none]) .ok:is(:active,.pressed),
 .phone[data-material]:not([data-material=none]) .key[data-color=default][data-shape=round]:is(:active,.pressed){border-image:none;background-image:var(--skin-round-down),var(--material-map);background-size:100% 100%,max(100%,520px) max(100%,920px);background-position:center,var(--patch-x,23%) var(--patch-y,41%);box-shadow:0 1px 2px #0008}
@@ -319,7 +360,9 @@ css.append('''
 .phone[data-material]:not([data-material=none]) .key[data-color=red]:is([data-shape=pill],[data-shape=round]):is(:active,.pressed){border-image:none;background-image:var(--down)}
 .phone[data-material]:not([data-material=none])[data-depth=flat] :is(.key,.pad,.ok,.rock){box-shadow:none}
 .phone[data-material]:not([data-material=none]) :is(.key,.ok,.dir,.rock button){text-shadow:0 1px 1px #0004}
-.phone[data-material="leather"] :is(.pad,.ok,.key[data-color=default])::after{border-color:#c6a17675;inset:5px}
+ .phone[data-material="leather"] :is(.pad,.ok,.key[data-color=default])::after{border-color:#c6a17675;inset:5px}
+.phone[data-material="carbon-fibre"]{--edge:#68747c;--accent:#8afff7}
+.phone[data-material="leather"]{--edge:#927053;--accent:#f1c483}
 ''')
 css.append('/* END BAKED SKINS */')
 p.write_text(s.replace('</style>','\n'+'\n'.join(css)+'\n</style>',1),encoding='utf-8')
