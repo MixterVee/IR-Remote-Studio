@@ -96,6 +96,11 @@ public final class GraphicalRemoteDialog extends Dialog {
             obj.put("revision", nextRevision);
             obj.put("appAppearance", preferences.getString("app_appearance_v1", "graphite"));
             obj.put("previewEdge", preferences.getString("preview_edge_v1", "bottom"));
+            float previewX = preferences.getFloat("preview_x_v2", 0.5f);
+            float previewY = preferences.getFloat("preview_y_v2",
+                    "top".equals(preferences.getString("preview_edge_v1", "bottom")) ? 0f : 1f);
+            obj.put("previewX", Float.isFinite(previewX) ? Math.max(0f, Math.min(1f, previewX)) : 0.5f);
+            obj.put("previewY", Float.isFinite(previewY) ? Math.max(0f, Math.min(1f, previewY)) : 1f);
             obj.put("emitter", emitter != null && emitter.hasIrEmitter());
             obj.put("usbTransmit",usbTransmit);
             obj.put("txMode",TransmitterSettings.mode(host));
@@ -474,9 +479,13 @@ public final class GraphicalRemoteDialog extends Dialog {
         @JavascriptInterface public void texturePreviewActive(boolean active, int generation) {
             host.runOnUiThread(() -> { if (!closed && generation == revision) texturePreviewActive = active; });
         }
-        @JavascriptInterface public void savePreviewEdge(String edge) {
-            if ("top".equals(edge) || "bottom".equals(edge))
-                preferences.edit().putString("preview_edge_v1", edge).apply();
+        @JavascriptInterface public void savePreviewPosition(double x, double y, int generation) {
+            if (!Double.isFinite(x) || !Double.isFinite(y) || x < 0 || x > 1 || y < 0 || y > 1) return;
+            host.runOnUiThread(() -> {
+                if (closed || generation != revision) return;
+                preferences.edit().putFloat("preview_x_v2", (float)x)
+                        .putFloat("preview_y_v2", (float)y).apply();
+            });
         }
         @JavascriptInterface public void saveStyle(String json, int generation) {
             if (json == null || json.length() > 150000) return;
