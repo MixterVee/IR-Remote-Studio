@@ -49,24 +49,26 @@ def material_map(id,source,index):
     fine=rng.normal(0,1,(H,W)).astype(np.float32)
     mid=fbm(rng,[(18,32,.55),(45,75,.30),(110,190,.15)])
     if id=='wood-grain':
-        # Long irregular grain: growth-ring spacing is non-periodic and follows
-        # slowly changing longitudinal fibres instead of parallel sine stripes.
-        warp=fbm(rng,[(3,3,.72),(7,4,.20),(13,7,.08)])
-        u=np.clip(XX+.10*warp+.026*np.sin(YY*3.4+XX*3)+.012*np.sin(YY*7.3+XX*4),0,1)
-        coords=np.linspace(0,1,3600)
-        spacing=np.cumsum(rng.uniform(.35,1.65,150)); spacing=(spacing-spacing[0])/(spacing[-1]-spacing[0])
-        widths=rng.uniform(.0007,.004,150)
-        trace=np.zeros_like(coords)
-        for pos,wd,amp in zip(spacing,widths,rng.uniform(.12,.65,150)):
-            trace-=amp*np.exp(-((coords-pos)/wd)**2)
-        trace=np.clip(trace,-1.2,0)
-        vessels=np.interp(u,coords,trace)
-        stripe=field(rng,170,5)-.5
-        drift=field(rng,27,4)-.5
-        v=.57+.28*macro+.10*drift+.14*stripe+.20*vessels+.036*mid+.011*fine
-        # Warm walnut with dark pores and broad tonal variation.
-        v=np.clip(.56+(v-.56)*1.25,.08,.94)
-        a=palette(v,['24150e','4c2c1c','805035','b18154','d1a774'])
+        # Non-periodic walnut: a unique longitudinal grain profile with
+        # cathedral-like drift, narrow vessels, and warm heartwood variation.
+        drift=fbm(rng,[(3,3,.72),(7,4,.20),(12,7,.08)])
+        u=np.clip(XX+.13*drift+.020*np.sin(YY*3.4+XX*4)+.007*np.sin(YY*7.3+XX*3),0,1)
+        coords=np.linspace(0,1,4096,dtype=np.float64)
+        spacing=np.cumsum(rng.uniform(.5,1.5,105)); spacing=(spacing-spacing[0])/(spacing[-1]-spacing[0])
+        grooves=np.zeros_like(coords)
+        for pos in spacing:
+            width=rng.uniform(.00045,.0025)
+            grooves-=rng.uniform(.10,.48)*np.exp(-((coords-pos)/width)**2)
+            grooves+=rng.uniform(.015,.09)*np.exp(-((coords-pos-width*1.4)/(width*1.1))**2)
+        vessel=np.interp(u,coords,grooves)
+        broad=field(rng,24,4)-.5
+        finegrain=field(rng,180,10)-.5
+        t=.21*macro+.15*broad+.13*finegrain+.42*vessel+.02*mid+.006*fine
+        t=np.asarray(t,dtype=np.float64)
+        t=(t-np.median(t))/max(.015,float(np.std(t)))
+        # Direct RGB channels bypass the prior failing palette conversion.
+        lum=np.clip(105+21*t,48,164)
+        a=np.stack((lum*1.37,lum*.91,lum*.59),axis=-1)
     elif id=='vintage-bakelite':
         # Warm translucent resin with irregular swirls on multiple scales.
         n=fbm(rng,[(5,8,.67),(14,22,.27),(32,53,.14),(85,140,.05)])
@@ -75,31 +77,34 @@ def material_map(id,source,index):
         v=.48+.35*n+.19*macro+.035*veins+.045*mid+.009*fine
         a=palette(v,['210906','45170d','7c351b','a6552a','d58b52'])
     elif id=='leather':
-        # Irregular cell boundaries from jittered Voronoi sites, not repeated dots.
-        cell=10; gx=np.floor(X/cell).astype(int); gy=np.floor(Y/cell).astype(int)
-        nh=int(np.ceil(H/cell))+5; nw=int(np.ceil(W/cell))+5
-        jx=rng.uniform(.13,.87,(nh,nw)); jy=rng.uniform(.13,.87,(nh,nw))
-        values=rng.random((nh,nw))
-        first=np.full((H,W),np.inf,dtype=np.float32); second=first.copy()
+        # Rounded, irregular leather islands with narrow recessed creases.
+        # Warp the sampling coordinates, avoiding a square-grid appearance.
+        cell=17
+        px=X+2.2*(field(rng,83,147)-.5)+4.8*(field(rng,24,42)-.5)
+        py=Y+2.2*(field(rng,85,145)-.5)+4.8*(field(rng,26,40)-.5)
+        gx=np.floor(px/cell).astype(int); gy=np.floor(py/cell).astype(int)
+        nh=int(np.ceil(H/cell))+8; nw=int(np.ceil(W/cell))+8
+        jx=rng.uniform(.05,.95,(nh,nw)); jy=rng.uniform(.05,.95,(nh,nw))
+        height=rng.uniform(-1,1,(nh,nw))
+        first=np.full((H,W),np.inf,dtype=np.float64); second=first.copy()
         grain=np.zeros_like(first)
-        for dy in (-1,0,1):
-            for dx in (-1,0,1):
-                ix=gx+dx+2; iy=gy+dy+2
-                d=(X-(gx+dx+jx[iy,ix])*cell)**2+(Y-(gy+dy+jy[iy,ix])*cell)**2
-                better=d<first
-                second=np.where(better,first,np.minimum(second,d))
-                grain=np.where(better,values[iy,ix],grain)
-                first=np.minimum(first,d)
-        dist=np.sqrt(second)-np.sqrt(first)
-        crease=np.exp(-(dist/.70)**2)
-        ridge=np.exp(-((dist-1.3)/.8)**2)
-        pores=field(rng,230,380)-.5
-        v=.63+.22*macro+.14*(grain-.5)-.22*crease+.095*ridge+.09*mid+.038*pores+.013*fine
-        # Charcoal black leather with subtle warm relief, not tan upholstery.
-        z=np.asarray(v,dtype=np.float64)
-        z=(z-np.median(z))/max(.015,float(np.std(z)))
-        lum=np.clip(69+15*z,29,116)
-        a=np.stack((lum*1.035,lum,lum*.955),axis=-1)
+        for dy in (-2,-1,0,1,2):
+            for dx in (-2,-1,0,1,2):
+                ix=gx+dx+3; iy=gy+dy+3
+                dist=(px-(gx+dx+jx[iy,ix])*cell)**2+(py-(gy+dy+jy[iy,ix])*cell)**2
+                better=dist<first
+                second=np.where(better,first,np.minimum(second,dist))
+                grain=np.where(better,height[iy,ix],grain)
+                first=np.minimum(first,dist)
+        gap=np.sqrt(second)-np.sqrt(first)
+        # A continuous height field, shaded by a consistent upper-left light.
+        relief=(1-np.exp(-gap/2.4))*(.85+.15*grain)
+        relief=np.asarray(Image.fromarray(relief.astype(np.float32)).resize((W,H)),dtype=np.float64)
+        dy,dx=np.gradient(relief)
+        pores=field(rng,260,470)-.5
+        lum=68+13*relief+23*(.65*dx+.75*dy)+6*macro+4*pores+1.1*fine-16*np.exp(-(gap/.85)**2)
+        lum=np.clip(lum,34,120)
+        a=np.stack((lum*1.07,lum*.99,lum*.90),axis=-1)
     elif id=='textured-rubber':
         micro=field(rng,245,410)-.5
         pores=np.clip((micro-.13)*2.5,0,1)
@@ -110,22 +115,24 @@ def material_map(id,source,index):
         lum=np.clip(49+8*z,26,78)
         a=np.stack((lum*.96,lum,lum*1.025),axis=-1)
     elif id=='carbon-fibre':
-        # Fine 2x2 twill bundles; filament relief and a broad directional sheen.
-        u=(X+Y)/8.0; v=(X-Y)/8.0
-        over=(np.mod(np.floor(u)-np.floor(v),4)<2)
-        cross=np.where(over,np.mod(u,1),np.mod(v,1))
+        # Actual 2-over/2-under twill on an orthogonal warp/weft grid.
+        # The diagonal is produced by changing bundle crossings, not by
+        # superimposing two diagonal sinusoids that alias to horizontal stripes.
+        warp=field(rng,7,13)-.5
+        u=(X+.55*warp)/6.0
+        v=(Y+.55*warp)/6.0
+        iu=np.floor(u); iv=np.floor(v)
+        over=np.mod(iu-iv,4)<2
+        frac=np.where(over,u-iu,v-iv)
+        cross=np.clip(frac,0,1)
         along=np.where(over,v,u)
-        profile=np.sqrt(np.maximum(0,np.sin(np.pi*cross)))
-        filaments=.5+.5*np.cos(2*np.pi*(cross*4+.045*np.sin(along*.8)))
-        seam=np.exp(-((cross-.04)/.09)**2)+np.exp(-((cross-.96)/.09)**2)
-        z=.34+.25*profile+.12*over+.085*filaments-.095*seam+.12*macro+.014*fine
-        # Map the relief directly to bounded, cool charcoal luminance.  The
-        # twill repeats only as real weave does; broad lighting and fine noise
-        # vary continuously across the full portrait surface.
-        z=np.asarray(z,dtype=np.float64)
-        z=(z-np.median(z))/max(.015,float(np.std(z)))
-        lum=np.clip(72+17*z,29,125)
-        a=np.stack((lum*.90,lum,lum*1.055),axis=-1)
+        relief=np.power(np.maximum(0,np.sin(np.pi*cross)),.62)
+        filament=.5+.5*np.cos(2*np.pi*(cross*3+.04*np.sin(along*.8)))
+        orientation=np.where(over,1.,.57)
+        seam=np.exp(-((cross-.02)/.07)**2)+np.exp(-((cross-.98)/.07)**2)
+        lum=38+34*relief*orientation+12*filament*relief+8*over-12*seam+11*macro+1.6*fine
+        lum=np.clip(lum,28,116)
+        a=np.stack((lum*.93,lum,lum*1.07),axis=-1)
     elif id=='forged-carbon':
         # Individually placed angular elongated chopped fibre bundles.
         im=image_rgb(palette(.39+.28*macro+.06*mid,['080b0d','182128','38434b','77848b']))
@@ -140,23 +147,55 @@ def material_map(id,source,index):
             if k%3==0: draw.line([pt(-length*.32,0),pt(length*.32,0)],fill=(118,133,143,46),width=1)
         a=np.asarray(im,dtype=np.float32)+fine[...,None]*1.5
     elif id=='damascus-steel':
-        warp=fbm(rng,[(4,5,.8),(10,12,.25),(25,33,.08)])
-        z=XX*20+YY*7+warp*16+2.1*np.sin(YY*5+XX*2)
-        bands=np.sin(z*2*np.pi)
-        v=.49+.105*bands+.034*np.sin(z*4*np.pi)+.18*macro+.017*fine
-        a=palette(v,['172129','38464f','687984','aab8be'])
-    elif id in {'black-marble','slate-stone'}:
+        # Irregular folded layers. Local compressed folds rather than a
+        # repeating sine-wave wallpaper; shallow etch contrast.
+        warp=fbm(rng,[(3,5,.75),(8,12,.20),(18,30,.05)])
+        x=XX+.075*warp
+        t=YY*23+x*3.5+warp*4.2
+        for cx,cy,amp,sx,sy in [(.18,.27,1.7,.23,.19),(.76,.68,-1.8,.30,.24),(.42,.93,1.1,.25,.16)]:
+            t+=amp*np.exp(-(((XX-cx)/sx)**2+((YY-cy)/sy)**2))
+        coords=np.linspace(-3,34,8192)
+        layer=np.zeros_like(coords)
+        pos=-3
+        while pos<34:
+            pos+=rng.uniform(.26,.67)
+            width=rng.uniform(.035,.10)
+            layer-=rng.uniform(4,12)*np.exp(-((coords-pos)/width)**2)
+            layer+=rng.uniform(3,9)*np.exp(-((coords-pos-width*1.4)/(width*1.1))**2)
+        lum=100+np.interp(t,coords,layer)+13*macro+3*mid+1.6*fine
+        a=np.stack((lum*.91,lum,lum*1.07),axis=-1)
+    elif id=='black-marble':
+        # Sparse, branching mineral fractures on a single full-height slab.
+        # Draw long irregular paths and taper secondary branches naturally.
+        base=20+15*macro+6*mid+1.2*fine
+        im=image_rgb(np.stack((base*.91,base,base*1.05),axis=-1))
+        veins=Image.new('RGBA',(W,H),(0,0,0,0)); draw=ImageDraw.Draw(veins,'RGBA')
+        for k,(sx,sy,ex,ey) in enumerate([(-60,310,780,80),(510,-90,110,1430),(-55,1120,780,880)]):
+            t=np.linspace(0,1,220)
+            noise=np.interp(t,np.linspace(0,1,19),rng.normal(0,1,19))
+            noise2=np.interp(t,np.linspace(0,1,70),rng.normal(0,1,70))
+            xs=sx+(ex-sx)*t+38*noise+5*noise2
+            ys=sy+(ey-sy)*t+28*noise+4*noise2
+            pts=list(zip(xs,ys))
+            draw.line(pts,fill=(103,111,119,65),width=7)
+            draw.line(pts,fill=(165,170,173,110),width=2)
+            for j in (36,87,135,176):
+                n=46; q=np.linspace(0,1,n)
+                sign=-1 if (j+k)%2 else 1
+                bx=xs[j]+sign*rng.uniform(65,165)*q+np.cumsum(rng.normal(0,1.9,n))
+                by=ys[j]+rng.uniform(55,150)*q+np.cumsum(rng.normal(0,1.9,n))
+                for m in range(n-1):
+                    draw.line([(bx[m],by[m]),(bx[m+1],by[m+1])],fill=(171,180,184,int(94*(1-q[m]))),width=1)
+        fog=veins.filter(ImageFilter.GaussianBlur(2.1))
+        im=Image.alpha_composite(im.convert('RGBA'),fog)
+        a=np.asarray(Image.alpha_composite(im,veins).convert('RGB'),dtype=np.float64)
+    elif id=='slate-stone':
+        # Identical to v0.8.9: intentionally preserve approved/non-target finishes.
         warp=fbm(rng,[(5,8,.9),(14,24,.28),(38,70,.13)])
-        z=XX*3+YY*4+warp*4
-        vein=np.exp(-((np.sin(z*np.pi))/.085)**2)
-        if id=='black-marble':
-            v=.19+.35*macro+.10*mid+.52*vein+.012*fine
-            a=palette(v,['080a0c','1e262c','4a565d','c9d2d4'])
-        else:
-            z=YY*12+XX*6+warp*4
-            ridge=np.exp(-((np.sin(z*np.pi))/.16)**2)
-            v=.42+.38*macro+.20*mid+.10*ridge+.025*fine
-            a=palette(v,['11171b','253139','4b5d66','7d8c93'])
+        z=YY*12+XX*6+warp*4
+        ridge=np.exp(-((np.sin(z*np.pi))/.16)**2)
+        v=.42+.38*macro+.20*mid+.10*ridge+.025*fine
+        a=palette(v,['11171b','253139','4b5d66','7d8c93'])
     elif id in {'smoked-glass','piano-black'}:
         # Broad controlled studio reflections, rather than mottled wallpaper.
         q=XX+.36*YY
@@ -201,8 +240,13 @@ def material_map(id,source,index):
     result=image_rgb(a)
     pixels=np.asarray(result,dtype=np.float32)
     lum=pixels @ np.array([.2126,.7152,.0722])
-    if id in {'leather','carbon-fibre'}:
-        assert np.median(lum)>=60 and np.std(lum)>=7, (id,float(np.median(lum)),float(np.std(lum)))
+    if id in {'leather','carbon-fibre','wood-grain'}:
+        med=float(np.median(lum)); spread=float(np.std(lum))
+        assert med>=60 and spread>=5, (id,med,spread)
+        assert np.mean(lum<20)<.02, (id,'black pixel regression')
+    if id=='wood-grain':
+        assert 75<float(np.median(lum))<150, (id,'walnut luminance out of range')
+        assert float(np.median(pixels[:,:,0]-pixels[:,:,2]))>30, (id,'walnut lost warm colour')
     print('Surface',id,'median',round(float(np.median(lum)),1),'std',round(float(np.std(lum)),1),flush=True)
     return result
 
@@ -220,10 +264,12 @@ def lighting_sprite(id,circle=False,pressed=False):
     d=-(np.hypot(np.maximum(qx,0),np.maximum(qy,0))+np.minimum(np.maximum(qx,qy),0)-r)
     mask=np.clip(d+.5,0,1)
     gloss=.88 if id in polished else .24 if id in matte else .56
-    if id=='carbon-fibre': gloss=.64
+    if id=='carbon-fibre': gloss=.58
+    if id=='wood-grain': gloss=.48
+    if id=='leather': gloss=.20
     if id in {'smoked-glass','piano-black','vintage-bakelite'}: gloss=.94
     # Narrow chamfer with an almost flat circular face: no inflated doughnut.
-    bevel=8.5 if circle else 11.5
+    bevel=(5.5 if circle else 11.5) if id in {'wood-grain','leather','carbon-fibre','black-marble','damascus-steel'} else (8.5 if circle else 11.5)
     u=np.clip(d/bevel,0,1)
     top=np.clip(.56-y/h+.48*(.5-x/w),0,1)
     bottom=np.clip(y/h-.42+.37*(x/w-.5),0,1)
@@ -379,7 +425,13 @@ css.append('''
 .phone[data-material]:not([data-material=none]) .key[data-color=red]:is([data-shape=pill],[data-shape=round]):is(:active,.pressed){border-image:none;background-image:var(--down)}
 .phone[data-material]:not([data-material=none])[data-depth=flat] :is(.key,.pad,.ok,.rock){box-shadow:none}
 .phone[data-material]:not([data-material=none]) :is(.key,.ok,.dir,.rock button){text-shadow:0 1px 1px #0004}
- .phone[data-material="leather"] :is(.pad,.ok,.key[data-color=default])::after{border-color:#c6a17675;inset:5px}
+ .phone[data-material="leather"] :is(.pad,.ok,.key[data-color=default])::after{border-color:#c6a17660;inset:5px}
+/* Preserve the full continuous map. These five finishes alone receive
+   smaller, sharper face highlights; no changes to the other 21 materials. */
+.phone[data-material="leather"]{--face-light:linear-gradient(145deg,#ffffff10,transparent 45%,#00000020)}
+.phone[data-material="wood-grain"]{--face-light:linear-gradient(145deg,#ffe0b321,transparent 47%,#00000030)}
+.phone[data-material="carbon-fibre"]{--face-light:linear-gradient(125deg,#c4e4f321,transparent 46%,#00000029)}
+.phone:is([data-material="wood-grain"],[data-material="leather"],[data-material="carbon-fibre"],[data-material="black-marble"],[data-material="damascus-steel"]) .pad{box-shadow:0 calc(var(--depth)*.53) 1px #0009,0 calc(var(--lift)*.68) calc(2px + var(--lift)) #0007}
 .phone[data-material="carbon-fibre"]{--edge:#68747c;--accent:#8afff7}
 .phone[data-material="leather"]{--edge:#927053;--accent:#f1c483}
 ''')

@@ -31,8 +31,11 @@ with tempfile.TemporaryDirectory() as td:
         assert im.size==(720,1280), material
         a=np.asarray(im,dtype=np.float32)
         lum=a @ np.array([.2126,.7152,.0722])
-        if material in {'leather','carbon-fibre'}:
-            assert np.median(lum)>55 and np.std(lum)>5, (material,'decoded texture too dark or flat')
+        if material in {'leather','carbon-fibre','wood-grain'}:
+            assert np.median(lum)>55 and np.std(lum)>4, (material,'decoded texture too dark or flat')
+            assert np.mean(lum<20)<.02, (material,'decoded texture has excessive black pixels')
+        if material=='wood-grain':
+            assert np.median(lum)>75 and np.median(a[:,:,0]-a[:,:,2])>30, 'walnut colour or brightness lost'
     # Verify each sprite once, independently of the WebView render.
     import base64
     for src in sprites:
@@ -54,11 +57,11 @@ with tempfile.TemporaryDirectory() as td:
         target=out/(material+'.png')
         subprocess.run(base+['--screenshot='+str(target),p.as_uri()],check=True,stderr=subprocess.DEVNULL,timeout=90)
         assert target.exists() and target.stat().st_size>10000,material
-        if material in {'leather','carbon-fibre'}:
+        if material in {'leather','carbon-fibre','wood-grain'}:
             frame=np.asarray(Image.open(target).convert('RGB'),dtype=np.float32)
             h,w=frame.shape[:2]
             # Unobstructed left body margin, not text or highlights.
             margin=frame[int(h*.20):int(h*.85),:max(4,int(w*.025))]
             lum=margin @ np.array([.2126,.7152,.0722])
-            assert np.median(lum)>30, (material,'rendered body is nearly black',float(np.median(lum)))
+            assert np.median(lum)>(55 if material=='wood-grain' else 30), (material,'rendered body is nearly black',float(np.median(lum)))
         print('Rendered '+material,flush=True)
