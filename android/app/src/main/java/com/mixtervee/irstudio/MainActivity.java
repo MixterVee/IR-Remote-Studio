@@ -2330,7 +2330,7 @@ public class MainActivity extends Activity {
         batch.add(java.util.Collections.singletonList(remote));
         if(batch.added.isEmpty()){toast(batch.duplicates>0?"Remote already in library.":"Library limit reached.");return;}
         int before=remotes.size(),previous=selectedDevice;
-        remotes.addAll(batch.added);
+        remotes.add(uniqueRemoteCopy(batch.added.get(0),false));
         try {
             if(libraryJson().getBytes(StandardCharsets.UTF_8).length>2_000_000)throw new IllegalArgumentException("Combined library exceeds 2 MB");
             saveRemotes();selectedDevice=before;refreshDevices();setStatus("Database remote imported. Available offline.");

@@ -102,12 +102,14 @@ final class RemoteTestLab {
         LinearLayout p=panel(host);
         info(host,p,size()+" / "+MAX+" candidates · private workspace\nTap a candidate to test its buttons. Only Save to My Remotes adds it to your library.");
         if(candidates.isEmpty())info(host,p,"No candidates yet. Open Remote Finder and choose Add candidates.");
+        LinearLayout buildRow=new LinearLayout(host);Button builder=button(host,buildRow,"Remote Builder");p.addView(buildRow);
         ListView list=new ListView(host);p.addView(list,new LinearLayout.LayoutParams(-1,0,1));
         List<String> rows=new ArrayList<>();
         for(LabCandidate c:candidates)rows.add(c.remote.displayName()+"\n"+c.entry.source+" · "+c.count(LabCandidate.WORKS)+" work · "+c.count(LabCandidate.FAILS)+" fail · "+c.count(LabCandidate.UNTESTED)+" untested");
         list.setAdapter(new ArrayAdapter<>(host,android.R.layout.simple_list_item_1,rows));
         AlertDialog dialog=new AlertDialog.Builder(host).setTitle("Test Lab").setView(p).setPositiveButton("Remote Finder",(d,w)->finder.run()).setNegativeButton("Close",null).setNeutralButton("Clear Lab",null).create();
         Runnable back=()->show(host,onImport,test,finder);
+        builder.setOnClickListener(v->{dialog.dismiss();RemoteBuilder.open(host,candidates,null,onImport,test,back);});
         list.setOnItemClickListener((parent,v,pos,id)->{if(pos<candidates.size()){LabCandidate c=candidates.get(pos);dialog.dismiss();candidate(host,c,onImport,test,back);}});
         dialog.show();dialog.getWindow().setLayout(-1,(int)(host.getResources().getDisplayMetrics().heightPixels*.83));
         dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setEnabled(!candidates.isEmpty());
@@ -128,8 +130,10 @@ final class RemoteTestLab {
                 adapter.add(c.remote.items.get(i).label+" · "+mark);
             }adapter.notifyDataSetChanged();
         };
-        LinearLayout actions=new LinearLayout(host);Button remove=button(host,actions,"Discard");Button save=button(host,actions,"Save to My Remotes");p.addView(actions);
+        LinearLayout actions=new LinearLayout(host);Button remove=button(host,actions,"Discard");Button save=button(host,actions,"Save complete");p.addView(actions);
+        LinearLayout buildRow=new LinearLayout(host);Button builder=button(host,buildRow,"Select buttons / Build remote");p.addView(buildRow);
         AlertDialog dialog=new AlertDialog.Builder(host).setTitle(c.remote.displayName()).setView(p).setNegativeButton("Back to Lab",(d,w)->back.run()).create();
+        builder.setOnClickListener(v->{dialog.dismiss();RemoteBuilder.open(host,candidates,c,onImport,test,back);});
         list.setOnItemClickListener((parent,v,pos,id)->{
             if(!c.testable(pos)){toast(host,"No supported signal for this button.");return;}
             AlertDialog testDialog=new AlertDialog.Builder(host).setTitle(c.remote.items.get(pos).label)
@@ -144,7 +148,7 @@ final class RemoteTestLab {
             int i=candidates.indexOf(c);if(i<0)return;candidates.remove(i);if(!persist()){candidates.add(i,c);toast(host,"Could not discard.");return;}dialog.dismiss();back.run();
         }).show());
         save.setOnClickListener(v->{
-            // Preserve the complete selected profile. Button-level selection and merging are a later release.
+            // Preserve the complete selected profile; Remote Builder offers selective import.
             AlertDialog confirm=new AlertDialog.Builder(host).setTitle("Save complete candidate?")
                 .setMessage("Save all buttons in "+c.remote.displayName()+" to My Remotes, including untested or failed buttons. The candidate and its test results stay in Test Lab. Existing remotes will not be replaced.")
                 .setNegativeButton("Cancel",null).setPositiveButton("Save",(d,w)->{dialog.dismiss();onImport.accept(c.remote);}).create();confirm.show();
