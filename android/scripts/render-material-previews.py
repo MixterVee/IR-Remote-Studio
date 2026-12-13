@@ -20,6 +20,9 @@ with tempfile.TemporaryDirectory() as td:
     assert len(images)==26, len(images)
     sprites=re.findall(r'--skin-[a-z-]+:url\("(data:image/webp;base64,[^"]+)"\)',html)
     assert len(sprites)==156, len(sprites)
+    maps=re.findall(r'--material-map:url\("(data:image/webp;base64,[^"]+)"\)',html)
+    assert len(maps)==26 and len(set(maps))==26, 'Missing distinct material maps'
+    images+=maps
     # Verify each sprite once, independently of the WebView render.
     import base64
     for src in sprites:
@@ -28,14 +31,14 @@ with tempfile.TemporaryDirectory() as td:
     for material in ids:
         data=dict(name='Onkyo Receiver',items=items,style=json.dumps(dict(material=material,layout='smart',depth='deep',density='compact',topSpacing=8)),dedicated=True,emitter=True,revision=1,remotes=[],pickerPrefs='{}',appAppearance=material)
         stub='<script>window.Studio=new Proxy({data:()=>JSON.stringify('+json.dumps(data)+'),iconManagerPrefs:()=>\"{}\",installedPacks:()=>\"[]\"},{get:(o,k)=>o[k]||(()=>{})});window.addEventListener(\"error\",e=>document.documentElement.dataset.renderError=e.message);</script>'
-        check='<script>Promise.all('+json.dumps(images)+'.map(src=>new Promise((resolve,reject)=>{const i=new Image();i.onload=()=>resolve();i.onerror=reject;i.src=src;}))).then(()=>document.documentElement.dataset.images=\"ok\",()=>document.documentElement.dataset.images=\"failed\");setTimeout(()=>{const p=document.getElementById(\"phone\");if(p.dataset.material&&getComputedStyle(p).getPropertyValue("--skin-key").includes("data:image/webp")&&p.querySelectorAll(\".key\").length>0&&!document.documentElement.dataset.renderError)document.documentElement.dataset.renderReady=\"yes\"},350);</script>'
+        check='<script>Promise.all('+json.dumps(images)+'.map(src=>new Promise((resolve,reject)=>{const i=new Image();i.onload=()=>resolve();i.onerror=reject;i.src=src;}))).then(()=>document.documentElement.dataset.images=\"ok\",()=>document.documentElement.dataset.images=\"failed\");setTimeout(()=>{const p=document.getElementById(\"phone\");const keys=[...p.querySelectorAll(".key[data-color=default]")];const offsets=new Set(keys.map(k=>k.style.getPropertyValue("--patch-x")+k.style.getPropertyValue("--patch-y")));const continuous=getComputedStyle(p).backgroundRepeat==="no-repeat"||getComputedStyle(p).backgroundRepeat==="no-repeat, no-repeat";if(p.dataset.material&&continuous&&keys.length>0&&offsets.size===keys.length&&getComputedStyle(p).getPropertyValue("--material-map").includes("data:image/webp")&&getComputedStyle(p).getPropertyValue("--skin-key").includes("data:image/webp")&&p.querySelectorAll(\".key\").length>0&&!document.documentElement.dataset.renderError)document.documentElement.dataset.renderReady=\"yes\"},350);</script>'
         preview=html.replace('<script>',stub+'<script>',1).replace('</body>',check+'</body>')
         p=td/(material+'.html');p.write_text(preview)
-        base=[chrome,'--headless','--no-sandbox','--disable-dev-shm-usage','--disable-gpu','--hide-scrollbars','--window-size=412,900','--virtual-time-budget=1000','--no-first-run','--no-default-browser-check']
-        dom=subprocess.check_output(base+['--dump-dom',p.as_uri()],stderr=subprocess.DEVNULL,timeout=35).decode()
+        base=[chrome,'--headless','--no-sandbox','--disable-dev-shm-usage','--disable-gpu','--hide-scrollbars','--window-size=412,900','--virtual-time-budget=1800','--no-first-run','--no-default-browser-check']
+        dom=subprocess.check_output(base+['--dump-dom',p.as_uri()],stderr=subprocess.DEVNULL,timeout=90).decode()
         if 'data-render-ready="yes"' not in dom or 'data-images="ok"' not in dom or 'data-render-error=' in dom:
             raise RuntimeError('Renderer or image decode failed: '+material)
         target=out/(material+'.png')
-        subprocess.run(base+['--screenshot='+str(target),p.as_uri()],check=True,stderr=subprocess.DEVNULL,timeout=35)
+        subprocess.run(base+['--screenshot='+str(target),p.as_uri()],check=True,stderr=subprocess.DEVNULL,timeout=90)
         assert target.exists() and target.stat().st_size>10000,material
         print('Rendered '+material,flush=True)
