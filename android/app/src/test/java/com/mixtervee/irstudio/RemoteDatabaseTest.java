@@ -34,4 +34,17 @@ public class RemoteDatabaseTest {
         state.query="HU-RCRUS-21G";assertTrue(RemoteDatabase.matches(a,state));
         state.query="nonexistent";assertFalse(RemoteDatabase.matches(a,state));
     }
+    @Test public void compiledQueryAndResultLimit(){
+        java.util.List<RemoteDatabase.Entry> entries=new java.util.ArrayList<>();
+        for(int i=0;i<500;i++)entries.add(new RemoteDatabase.Entry("TVs/TCL/TCL_Model-"+i+".ir",true));
+        entries.add(new RemoteDatabase.Entry("TVs/Hisense/Hisense_RokuTV.ir",true));
+        RemoteDatabase.SearchResult r=RemoteDatabase.search(entries,RemoteDatabase.ALL_TYPES,RemoteDatabase.ALL_BRANDS,RemoteDatabase.ALL_MODELS,"TCL");
+        assertEquals(500,r.count);assertEquals(250,r.visible.size());
+        r=RemoteDatabase.search(entries,"TV","TCL",RemoteDatabase.ALL_MODELS,"model-499");
+        assertEquals(1,r.count);assertEquals("Model-499",r.visible.get(0).model);
+        r=RemoteDatabase.search(entries,"TV","Hisense",RemoteDatabase.ALL_MODELS,"65R-6107");
+        assertEquals(1,r.count);assertTrue(r.visible.get(0).confirmed);
+        r=RemoteDatabase.search(entries,"TV","TCL",RemoteDatabase.ALL_MODELS,"no such model");
+        assertEquals(0,r.count);
+    }
 }
